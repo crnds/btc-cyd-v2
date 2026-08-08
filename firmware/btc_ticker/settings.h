@@ -15,6 +15,8 @@ enum SettingRow : uint8_t {
   ROW_SHOW_PRICE,
   ROW_SHOW_DATE,
   ROW_SHOW_CLOCK,
+  ROW_SOURCE,      // reads/writes sources.cpp's registry, not a Settings field —
+                   // see settings.cpp's ROW_META entry and accessor special-cases
   ROW_FORGET_AP,   // action row (no value/options) — see settings.cpp switches
   ROW_COUNT
 };

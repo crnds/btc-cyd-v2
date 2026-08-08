@@ -3,6 +3,15 @@
 24/7 BTC/USDT ticker, clock, and 24h candlestick dashboard for the CYD board
 (ESP32-2432S028R). See `plan.md` for the full design.
 
+The live price source is user-selectable (Binance, Kraken, Bybit, Bitget,
+MEXC, and Gate.io — all BTC/USDT spot — ship as defaults) and
+user-extensible: picking "Configure sources..." from the Price source
+picker puts the board's existing Wi-Fi
+connection into a LAN-only config mode, serving a small web page from the
+board's own IP where you can add, edit, reorder, remove, and test any
+keyless HTTPS JSON price API. Candle backfill always comes from Binance
+regardless of the selected live source.
+
 ## Build
 
 Requires `arduino-cli` with esp32 core 3.3.10, LovyanGFX 1.2.25, ArduinoJson 7.4.3.
@@ -28,6 +37,8 @@ firmware/btc_ticker/
 ├── net_http.h/.cpp  # HTTP/1.0 one-shot helper
 ├── net_price.h/.cpp # keep-alive TLS 1Hz price fetch
 ├── net_klines.h/.cpp# streaming klines backfill parser
+├── sources.h/.cpp   # user-selectable price source registry (NVS blob)
+├── net_config.h/.cpp# LAN web app for configuring price sources
 └── ui.h/.cpp        # sprite drawing
 ```
 

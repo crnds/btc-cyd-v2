@@ -1026,7 +1026,8 @@
     // Settings constants & helpers (mirrors settings.cpp / ui.cpp)
     const SETTINGS_ROW_LABELS = [
       "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-      "Night schedule", "Force night mode", "Range bar", "Price", "Date", "Clock", "Forget Wi-Fi network"
+      "Night schedule", "Force night mode", "Range bar", "Price", "Date", "Clock", "Price source",
+      "Forget Wi-Fi network"
     ];
 
     // ROW_FORGET_AP has no picker page (skips straight to the confirm
@@ -1045,6 +1046,7 @@
       "Show the live price and 24h change.",
       "Show the date in the top status bar.",
       "Show the time in the top status bar.",
+      "Where live price data comes from.",
       ""
     ];
 
@@ -1062,7 +1064,7 @@
     const ROW_BRIGHTNESS = 0, ROW_FLIP = 1, ROW_PRICE_IV = 2, ROW_CANDLE_IV = 3,
           ROW_RANGE = 4, ROW_STYLE = 5, ROW_NIGHT = 6, ROW_NIGHT_FORCE = 7,
           ROW_RANGEBAR = 8, ROW_SHOW_PRICE = 9, ROW_SHOW_DATE = 10,
-          ROW_SHOW_CLOCK = 11, ROW_FORGET_AP = 12, ROW_COUNT = 13;
+          ROW_SHOW_CLOCK = 11, ROW_SOURCE = 12, ROW_FORGET_AP = 13, ROW_COUNT = 14;
 
     // Grouped settings list model (mirrors SET_ITEMS in ui.cpp). Binary rows
     // (2 options) toggle in place; wider rows open the picker. ROW_FORGET_AP
@@ -1082,6 +1084,7 @@
       { row: ROW_NIGHT_FORCE },
       { row: ROW_FORGET_AP },
       { header: "BTC TICKER" },
+      { row: ROW_SOURCE },
       { row: ROW_PRICE_IV },
       { row: ROW_CANDLE_IV },
       { row: ROW_RANGE },
@@ -1120,6 +1123,11 @@
     const UI_WIFI_SETUP_CANCEL_Y0 = 190;
     const UI_WIFI_SETUP_CANCEL_Y1 = 224;
     const WIFI_PORTAL_SSID = "BTC-Ticker-Setup";
+    // Price config page DONE button (mirrors ui.h UI_PCFG_DONE_*)
+    const UI_PCFG_DONE_X0 = 100;
+    const UI_PCFG_DONE_X1 = 220;
+    const UI_PCFG_DONE_Y0 = 190;
+    const UI_PCFG_DONE_Y1 = 224;
 
     // Per-row metadata: which gSettings field a row reads/writes, and its
     // option labels (mirrors settings.cpp's ROW_META). Collapses what used
@@ -1140,25 +1148,34 @@
       { field: "showPrice",   labels: ONOFF_LABEL },
       { field: "showDate",    labels: ONOFF_LABEL },
       { field: "showClock",   labels: ONOFF_LABEL },
-      { field: null,          labels: null },
+      { field: null,          labels: null },  // ROW_SOURCE: see accessors below
+      { field: null,          labels: null },  // ROW_FORGET_AP
     ];
 
+    // ROW_SOURCE's value/options come from the gSrc/gSrcCount/gSrcActive
+    // source registry below, not a gSettings field — mirrors settings.cpp's
+    // same special-case (its ROW_META entry is null like ROW_FORGET_AP's,
+    // but unlike that pure action row it does have a value and options).
     function settingsOptionCount(row) {
+      if (row === ROW_SOURCE) return gSrcCount;
       const labels = ROW_META[row].labels;
       return labels ? labels.length : 0;
     }
 
     function settingsOptionLabel(row, idx) {
+      if (row === ROW_SOURCE) return gSrc[idx].title;
       const labels = ROW_META[row].labels;
       return labels ? labels[idx] : "";
     }
 
     function settingsValueLabel(row, gSettings) {
+      if (row === ROW_SOURCE) return gSrc[gSrcActive].title;
       const m = ROW_META[row];
       return m.field ? m.labels[gSettings[m.field]] : "";
     }
 
     function settingsOptionIndex(row, gSettings) {
+      if (row === ROW_SOURCE) return gSrcActive;
       const m = ROW_META[row];
       return m.field ? gSettings[m.field] : 0;
     }
@@ -1188,16 +1205,124 @@
       return -1;
     }
 
-    function pickerRowH(n) {
-      if (n <= 4) return 40;
-      return Math.floor((240 - PICK_OPTS_Y) / n);
+    // ROW_SOURCE is the one option list with no small fixed size — custom
+    // sources are user-addable up to SRC_MAX (sources.h's firmware
+    // constant; unbounded here in JS), so unlike every other picker here
+    // (small, fixed option counts, all shrunk to fit on one screen) its
+    // rows stay a constant SET_ROW_H and the list scrolls instead. The
+    // "Configure sources..." action is pinned to the bottom SET_ROW_H band
+    // of the screen — outside the scroll area entirely — so it's always
+    // reachable in one tap no matter how far down the list is scrolled.
+    // Mirrors ui.cpp's pickerRowH().
+    function pickerRowH(row, n) {
+      if (row === ROW_SOURCE) return SET_ROW_H;
+      const avail = 240 - PICK_OPTS_Y;
+      if (n <= Math.floor(avail / 40)) return 40;
+      return Math.floor(avail / n);
     }
 
-    function pickerOptionAt(row, ty) {
+    // Bottom of ROW_SOURCE's scrollable option viewport — the pinned
+    // "Configure sources..." row occupies the SET_ROW_H band below this.
+    // Mirrors ui.cpp's pickerViewBottom().
+    function pickerViewBottom() {
+      return 240 - SET_ROW_H;
+    }
+
+    // Total scrollable px beyond the viewport for ROW_SOURCE's picker
+    // (always 0 for every other row, which never scrolls). Caller clamps
+    // pickerScroll to this — mirrors ui.cpp's uiPickerMaxScroll().
+    function pickerMaxScroll(row) {
+      if (row !== ROW_SOURCE) return 0;
+      const contentH = settingsOptionCount(row) * SET_ROW_H;
+      const viewH = pickerViewBottom() - PICK_OPTS_Y;
+      return Math.max(0, contentH - viewH);
+    }
+
+    function pickerOptionAt(row, scrollPx, ty) {
       const n = settingsOptionCount(row);
-      if (n < 1 || ty < PICK_OPTS_Y) return -1;
-      const idx = Math.floor((ty - PICK_OPTS_Y) / pickerRowH(n));
+      if (n < 1) return -1;
+
+      if (row === ROW_SOURCE) {
+        // Pinned "Configure sources..." row lives at a fixed screen
+        // position, unaffected by scroll — checked first since a
+        // scrolled-down option list would otherwise land rows in this same
+        // y range. Its hit result is the sentinel index `n`, one past the
+        // last real option — handleTap() recognizes that and enters
+        // "price_cfg" instead of calling settingsSet(). Mirrors
+        // uiPickerOptionAt() in ui.cpp.
+        if (ty >= pickerViewBottom()) return n;
+        if (ty < PICK_OPTS_Y) return -1;
+        const idx = Math.floor((ty - PICK_OPTS_Y + scrollPx) / SET_ROW_H);
+        return (idx >= 0 && idx < n) ? idx : -1;
+      }
+
+      if (ty < PICK_OPTS_Y) return -1;
+      const rowH = pickerRowH(row, n);
+      const idx = Math.floor((ty - PICK_OPTS_Y) / rowH);
       return idx < n ? idx : -1;
+    }
+
+    // Price sources (mirrors sources.h/.cpp) — live price comes from a
+    // user-selectable, user-extensible list of keyless HTTPS JSON APIs
+    // instead of a hardcoded Binance URL. Each entry names where the
+    // numbers live in that API's response as a dotted path (jsonPath()
+    // below), same generic model as the firmware. Candle backfill stays
+    // Binance-only regardless of the selected source (see fetchKlines()) —
+    // untouched by any of this.
+    //
+    // Six keyless BTC/USDT(-equivalent) exchanges, every shape/field
+    // confirmed against a live request (not guessed from docs — exchanges
+    // reuse field *names* across different *semantics*, see below):
+    //  - Kraken: nested under its pair name "XBTUSDT"; no ready-made
+    //    change%, pOpen derives it instead.
+    //  - Bybit/Bitget: response wraps a 1-element array (result.list /
+    //    data); their change-percent fields are FRACTIONS (e.g. "0.0038" =
+    //    0.38%), not percents, so pOpen is used instead of pChange.
+    //  - MEXC: same field *names* as Binance (lastPrice/highPrice/
+    //    lowPrice/priceChangePercent) but priceChangePercent is a
+    //    fraction here, not a percent like Binance's — pOpen used instead.
+    //  - Gate.io: response is a bare JSON array (no wrapper object), hence
+    //    the leading "0." in every path; its change_percentage is already
+    //    a proper percent (verified by cross-checking against the other
+    //    five exchanges' simultaneous readings).
+    const SOURCE_DEFAULTS = [
+      { title: "Binance", url: "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+        pPrice: "lastPrice", pChange: "priceChangePercent", pHigh: "highPrice", pLow: "lowPrice", pOpen: "" },
+      { title: "Kraken", url: "https://api.kraken.com/0/public/Ticker?pair=XBTUSDT",
+        pPrice: "result.XBTUSDT.c.0", pChange: "", pHigh: "result.XBTUSDT.h.1", pLow: "result.XBTUSDT.l.1",
+        pOpen: "result.XBTUSDT.o" },
+      { title: "Bybit", url: "https://api.bybit.com/v5/market/tickers?category=spot&symbol=BTCUSDT",
+        pPrice: "result.list.0.lastPrice", pChange: "", pHigh: "result.list.0.highPrice24h",
+        pLow: "result.list.0.lowPrice24h", pOpen: "result.list.0.prevPrice24h" },
+      { title: "Bitget", url: "https://api.bitget.com/api/v2/spot/market/tickers?symbol=BTCUSDT",
+        pPrice: "data.0.lastPr", pChange: "", pHigh: "data.0.high24h", pLow: "data.0.low24h",
+        pOpen: "data.0.open" },
+      { title: "MEXC", url: "https://api.mexc.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+        pPrice: "lastPrice", pChange: "", pHigh: "highPrice", pLow: "lowPrice", pOpen: "openPrice" },
+      { title: "Gate.io", url: "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT",
+        pPrice: "0.last", pChange: "0.change_percentage", pHigh: "0.high_24h", pLow: "0.low_24h", pOpen: "" },
+    ];
+    // Module-level (not a `this.` field) same as CANDLE_SECONDS above —
+    // read directly by the free settingsOptionCount/Label/ValueLabel/Index
+    // functions, which take gSettings as an explicit parameter but have no
+    // equivalent hook for per-instance source state.
+    let gSrc = SOURCE_DEFAULTS.map(s => ({ ...s }));
+    let gSrcCount = gSrc.length;
+    let gSrcActive = 0;
+
+    // Walks a dotted path ("lastPrice", "result.XBTUSDT.c.0") through a
+    // parsed JSON value: a segment that's all digits is an array index,
+    // anything else is an object key. Mirrors net_price.cpp's jsonPath().
+    // Returns undefined if any segment is missing/empty — callers treat
+    // that as "field absent", same contract as the firmware.
+    function jsonPath(root, path) {
+      if (!path) return undefined;
+      let cur = root;
+      for (const seg of path.split(".")) {
+        if (cur === undefined || cur === null) return undefined;
+        cur = /^\d+$/.test(seg) ? cur[parseInt(seg, 10)] : cur[seg];
+      }
+      return cur;
     }
 
     // Screen geometry (mirrors ui.cpp)
@@ -1334,7 +1459,7 @@
     // Chart footprint: bottom fixed at AXIS_Y; top grows into price / range-bar
     // strips when those settings are off (mirrors ui.cpp chartY0/chartH).
     const CHART_W        = 288;
-    const AXIS_Y         = 190;
+    const AXIS_Y         = 208;  // plot bottom bound (4px clear of CONTENT_BOTTOM)
     const CONTENT_TOP    = 30;
     const CONTENT_TOP_NO_STATUS = EDGE;  // status bar fully empty (no clock, no date)
     const CHART_Y0_BOTH  = 92;   // price + range bar
@@ -2156,9 +2281,10 @@
         this.weatherOkMs = 0;
 
         // Settings State
-        this.currentPage = "home"; // "home", "dashboard", "settings", "settings_picker", "clock", "wifi_setup"
+        this.currentPage = "home"; // "home", "dashboard", "settings", "settings_picker", "clock", "wifi_setup", "price_cfg"
         this.settingsScroll = 0;
         this.pickerRow = -1;
+        this.pickerScroll = 0;  // px, 0..pickerMaxScroll(pickerRow) — only ROW_SOURCE scrolls
         this.confirmIdx = -1;   // >=0 = confirmation page, pending option idx
         this.clockMode = UI_CLOCK_MODE_SPLIT;  // cycles on whole-screen tap
         this.touchIsDown = false;
@@ -2307,6 +2433,7 @@
         this.clockMode = (savedClockMode >= 0 && savedClockMode < UI_CLOCK_MODE_COUNT) ? savedClockMode : UI_CLOCK_MODE_SPLIT;
         this.settingsScroll = 0;
         this.pickerRow = -1;
+        this.pickerScroll = 0;
         this.confirmIdx = -1;
         this.touchIsDown = false;
         this.dragging = false;
@@ -2325,6 +2452,7 @@
         this.log("INFO", "LGFX", "Touch controller XPT2046 initialized (dedicated SPI pins).");
 
         this.loadSettings();
+        this.loadSources();
 
         // Mount FS
         this.mountLittleFS();
@@ -2388,6 +2516,48 @@
         localStorage.setItem("btc_cyd_settings", JSON.stringify(this.gSettings));
       }
 
+      // Mirrors sources.cpp's sourcesValidateOne(): every source needs a
+      // non-empty title, an https:// url, and a non-empty price path.
+      validateSources(list) {
+        return Array.isArray(list) && list.length >= 1 && list.every(s =>
+          s && typeof s.title === "string" && s.title.trim() &&
+          typeof s.url === "string" && s.url.startsWith("https://") &&
+          typeof s.pPrice === "string" && s.pPrice.trim()
+        );
+      }
+
+      // Mirrors sources.cpp's sourcesLoad(): whole-list validate-or-reseed
+      // (not a per-field clamp like loadSettings()) since this is a
+      // variable-shape list, not independent scalar fields. A hand-edited
+      // or corrupted localStorage blob falls back to the built-in defaults
+      // exactly like a corrupted NVS blob does on real hardware.
+      loadSources() {
+        const saved = localStorage.getItem("btc_cyd_sources");
+        if (saved !== null) {
+          try {
+            const parsed = JSON.parse(saved);
+            if (this.validateSources(parsed.sources)) {
+              gSrc = parsed.sources;
+              gSrcCount = gSrc.length;
+              gSrcActive = (Number.isInteger(parsed.active) && parsed.active >= 0 && parsed.active < gSrcCount)
+                ? parsed.active : 0;
+              return;
+            }
+          } catch (e) { /* fall through to defaults */ }
+        }
+        this.initDefaultSources();
+      }
+
+      initDefaultSources() {
+        gSrc = SOURCE_DEFAULTS.map(s => ({ ...s }));
+        gSrcCount = gSrc.length;
+        gSrcActive = 0;
+      }
+
+      saveSources() {
+        localStorage.setItem("btc_cyd_sources", JSON.stringify({ active: gSrcActive, sources: gSrc }));
+      }
+
       // Mirrors firmware applyNightBrightness: night force→1%, Auto→stable
       // mid level (firmware uses LDR + hysteresis; we can't sense ambient here),
       // else fixed BRI_VAL. Only rewrite the canvas filter when the duty changes
@@ -2434,6 +2604,16 @@
         let oldIdx = settingsOptionIndex(row, this.gSettings);
         if (idx === oldIdx) return 0;
 
+        if (row === ROW_SOURCE) {
+          // Not a gSettings field — must be guarded before the generic body
+          // below, which unconditionally indexes ROW_META[row].field (null
+          // here). Mirrors settings.cpp's settingsSet() ROW_SOURCE guard.
+          gSrcActive = idx;
+          this.saveSources();
+          this.log("INFO", "TOUCH", `Price source changed -> ${gSrc[idx].title}`);
+          return 1 << row;
+        }
+
         let mask = 1 << row;
         this.gSettings[ROW_META[row].field] = idx;
 
@@ -2478,6 +2658,14 @@
           this.backfillDoneOnce = false;
           this.backfillNextMs = this.getSimMillis();
         }
+        if (mask & (1 << ROW_SOURCE)) {
+          // New source, possibly a different host — re-poll right away
+          // rather than waiting out whatever's left of the current
+          // interval (mirrors fetchPriceRelease() + jobs[0].next in
+          // btc_ticker.ino's applySettingChange()).
+          let priceJob = this.jobs.find(j => j.name === "price");
+          if (priceJob) priceJob.next = this.getSimMillis();
+        }
       }
 
       // Pressed-state helper (mirrors pressedIn() in ui.cpp)
@@ -2503,7 +2691,8 @@
         this.fingerX = tx;
         this.fingerY = ty;
         this.dragging = false;
-        this.dragStartScroll = this.settingsScroll;
+        this.dragStartScroll = (this.currentPage === "settings_picker" && this.pickerRow === ROW_SOURCE)
+          ? this.pickerScroll : this.settingsScroll;
         this.render();  // press edge: flash the feedback border immediately
       }
 
@@ -2515,7 +2704,18 @@
         if (!this.dragging && Math.abs(dy) >= 10) {
           this.dragging = true;
         }
-        if (this.dragging && this.currentPage === "settings" && this.pickerRow < 0) {
+        if (!this.dragging) return;
+        // ROW_SOURCE's picker scrolls (the one option list with no small
+        // fixed size, up to SRC_MAX custom sources — see pickerRowH()).
+        // Every other picker's option count is small and fixed, so it
+        // always fits on one screen and never scrolls.
+        if (this.currentPage === "settings_picker" && this.pickerRow === ROW_SOURCE) {
+          const maxScroll = pickerMaxScroll(ROW_SOURCE);
+          this.pickerScroll = this.dragStartScroll - dy;
+          if (this.pickerScroll < 0) this.pickerScroll = 0;
+          if (this.pickerScroll > maxScroll) this.pickerScroll = maxScroll;
+          this.render();
+        } else if (this.currentPage === "settings" && this.pickerRow < 0) {
           const maxScroll = settingsMaxScroll();
           this.settingsScroll = this.dragStartScroll - dy;
           if (this.settingsScroll < 0) this.settingsScroll = 0;
@@ -2553,6 +2753,23 @@
           if (tx >= UI_WIFI_SETUP_CANCEL_X0 && tx < UI_WIFI_SETUP_CANCEL_X1 &&
               ty >= UI_WIFI_SETUP_CANCEL_Y0 && ty < UI_WIFI_SETUP_CANCEL_Y1) {
             this.currentPage = "dashboard";
+            this.render();
+          }
+          return;
+        }
+
+        if (this.currentPage === "price_cfg") {
+          // DONE is the only control here; unlike Wi-Fi setup this isn't a
+          // point of no return — the board stayed on its existing Wi-Fi
+          // connection throughout, so this just returns to the picker,
+          // keeping whatever was last saved (or nothing, if the user never
+          // hit Save & Apply — not simulated here, see the note on
+          // renderPriceConfig()).
+          if (tx >= UI_PCFG_DONE_X0 && tx < UI_PCFG_DONE_X1 &&
+              ty >= UI_PCFG_DONE_Y0 && ty < UI_PCFG_DONE_Y1) {
+            this.currentPage = "settings_picker";
+            this.pickerRow = ROW_SOURCE;
+            this.pickerScroll = 0;  // the list may have grown/shrunk via the web page
             this.render();
           }
           return;
@@ -2648,9 +2865,18 @@
             }
             return;
           }
-          let idx = pickerOptionAt(this.pickerRow, ty);
+          let idx = pickerOptionAt(this.pickerRow, this.pickerScroll, ty);
           if (idx >= 0) {
-            if (idx === settingsOptionIndex(this.pickerRow, this.gSettings)) {
+            if (this.pickerRow === ROW_SOURCE && idx === settingsOptionCount(ROW_SOURCE)) {
+              // "Configure sources..." sentinel row (pickerOptionAt()'s
+              // comment) — not a value change, so it skips settingsSet()
+              // entirely. Mirrors handleTap()'s ROW_SOURCE branch in
+              // btc_ticker.ino.
+              this.currentPage = "price_cfg";
+              this.pickerRow = -1;
+              this.confirmIdx = -1;
+              this.render();
+            } else if (idx === settingsOptionIndex(this.pickerRow, this.gSettings)) {
               this.currentPage = "settings";  // re-tapped current: just close
               this.pickerRow = -1;
               this.render();
@@ -2680,13 +2906,17 @@
               // to the confirmation page, same as the firmware.
               this.confirmIdx = 0;
               this.pickerRow = row;
-            } else if (settingsOptionCount(row) === 2) {
-              // Binary setting: the row IS the switch — flip in place
+            } else if (settingsOptionCount(row) === 2 && row !== ROW_SOURCE) {
+              // Binary setting: the row IS the switch — flip in place.
+              // ROW_SOURCE is excluded unconditionally (not just when its
+              // count happens to be 2) — see the matching guard in
+              // renderSettings().
               let mask = this.settingsSet(row, 1 - settingsOptionIndex(row, this.gSettings));
               this.applySettingChange(mask);
             } else {
               this.currentPage = "settings_picker";
               this.pickerRow = row;
+              this.pickerScroll = 0;
             }
             this.render();
           }
@@ -3041,16 +3271,55 @@
         return DATA_PROVIDERS[this.getDataProviderId()] || DATA_PROVIDERS.binance;
       }
 
+      // Fetches the currently active price source (Settings > Price source)
+      // via its url + dotted JSON paths — mirrors net_price.cpp's
+      // fetchPrice() generic jsonPath()-driven lookup, including the
+      // pOpen-based change% fallback when pChange is empty (Kraken).
+      async fetchActiveSourceTicker() {
+        const src = gSrc[gSrcActive];
+        const d = await httpJsonResilient(src.url, src.title);
+        const price = jsonPath(d, src.pPrice);
+        if (price === undefined) throw new Error(`price path "${src.pPrice}" not found`);
+        const last = parseFloat(price);
+        let changePct = jsonPath(d, src.pChange);
+        if (changePct === undefined) {
+          const open = parseFloat(jsonPath(d, src.pOpen));
+          changePct = (Number.isFinite(open) && open !== 0) ? (last / open - 1) * 100 : NaN;
+        } else {
+          changePct = parseFloat(changePct);
+        }
+        const high = jsonPath(d, src.pHigh);
+        const low = jsonPath(d, src.pLow);
+        return {
+          last, changePct,
+          dayHigh: high !== undefined ? parseFloat(high) : NaN,
+          dayLow: low !== undefined ? parseFloat(low) : NaN
+        };
+      }
+
       // Price feed fetcher — dispatches to the selected keyless provider or mock.
       fetchPrice() {
         this.lastLiveFetchTime = Date.now();
         this.apiHits++;
         document.getElementById("apiHitsVal").innerText = this.apiHits;
 
-        const provider = this.getDataProvider();
+        if (this.apiSwitch.checked) {
+          // Settings > Price source (gSrc/gSrcActive) is authoritative by
+          // default, mirroring the firmware's sourcesActive() — this is
+          // what makes picking Kraken in the Settings picker actually
+          // switch the live values. The Controls sidebar's "Data provider"
+          // dropdown is a separate simulator-only debug convenience (multi-
+          // venue comparison / offline-region testing, see DATA_PROVIDERS'
+          // header comment); explicitly moving it off its default "binance"
+          // position still overrides, so that existing workflow keeps working.
+          const providerId = this.getDataProviderId();
+          const useSource = providerId === "binance";
+          const name = useSource ? gSrc[gSrcActive].title : this.getDataProvider().name;
+          const fetchTicker = useSource
+            ? () => this.fetchActiveSourceTicker()
+            : () => this.getDataProvider().fetchTicker();
 
-        if (provider.kind === "live" && this.apiSwitch.checked) {
-          provider.fetchTicker()
+          fetchTicker()
             .then(t => {
               this.lastPrice = t.last;
               this.changePct = t.changePct;
@@ -3060,7 +3329,7 @@
               document.getElementById("apiIndicator").className = "status-dot active";
             })
             .catch(err => {
-              this.log("ERROR", "NET", `${provider.name} price fetch failed: ${err.message}`);
+              this.log("ERROR", "NET", `${name} price fetch failed: ${err.message}`);
               document.getElementById("apiIndicator").className = "status-dot error";
             });
           return;
@@ -3304,7 +3573,7 @@
           g.setCursor(12, y + Math.floor((SET_ROW_H - 8) / 2));
           g.print(SETTINGS_ROW_LABELS[row]);
 
-          if (settingsOptionCount(row) === 2) {
+          if (settingsOptionCount(row) === 2 && row !== ROW_SOURCE) {
             // Binary setting: toggle switch, taps flip it in place
             this.drawToggle(CONTENT_RIGHT - 42, y + 12, settingsOptionIndex(row, this.gSettings) === 1);
           } else {
@@ -3351,9 +3620,19 @@
 
         const n = settingsOptionCount(row);
         const cur = settingsOptionIndex(row, this.gSettings);
-        const rowH = pickerRowH(n);
+        const rowH = pickerRowH(row, n);
+        // Only ROW_SOURCE scrolls (see pickerRowH()'s comment) — every
+        // other picker's rows already fit in [PICK_OPTS_Y, 240) with no
+        // clipping or offset needed, same as before this row ever existed.
+        const scrollable = (row === ROW_SOURCE);
+        const viewBottom = scrollable ? pickerViewBottom() : 240;
+        const scrollPx = scrollable ? this.pickerScroll : 0;
+
+        if (scrollable) g.setClipRect(0, PICK_OPTS_Y, SCREEN_W, viewBottom - PICK_OPTS_Y);
+
         for (let i = 0; i < n; i++) {
-          const y = PICK_OPTS_Y + i * rowH;
+          const y = PICK_OPTS_Y + i * rowH - scrollPx;
+          if (scrollable && (y + rowH <= PICK_OPTS_Y || y >= viewBottom)) continue;  // scrolled off, skip the draw
           const cy = y + Math.floor(rowH / 2);
           const sel = (i === cur);
 
@@ -3377,6 +3656,37 @@
 
           g.drawFastHLine(12, y + rowH - 1, CONTENT_RIGHT - 12, COL_GRID);
         }
+
+        if (!scrollable) return;
+        g.clearClipRect();
+
+        // Scrollbar thumb, flush against CONTENT_RIGHT — mirrors renderSettings().
+        const maxScroll = pickerMaxScroll(row);
+        if (maxScroll > 0) {
+          const viewH = viewBottom - PICK_OPTS_Y;
+          const listH = viewH + maxScroll;
+          let thumbH = Math.floor(viewH * viewH / listH);
+          if (thumbH < 12) thumbH = 12;
+          const thumbY = PICK_OPTS_Y + Math.floor((viewH - thumbH) * scrollPx / maxScroll);
+          g.fillRect(CONTENT_RIGHT - 2, thumbY, 2, thumbH, COL_BORDER);
+        }
+
+        // Pinned "Configure sources..." row — fixed screen position, drawn
+        // after clearClipRect() so it's never affected by the scroll
+        // clip/offset above (see pickerViewBottom()'s comment). Sharing
+        // pickerOptionAt()'s sentinel index `n` for its hit box — mirrors
+        // ui.cpp's uiRenderSettingsPicker() ROW_SOURCE extension.
+        const y = viewBottom;
+        if (this.pressedIn(0, y, CONTENT_RIGHT, y + SET_ROW_H)) {
+          g.fillRect(0, y, CONTENT_RIGHT, SET_ROW_H, COL_PANEL_HI);
+        }
+        g.drawFastHLine(0, y, CONTENT_RIGHT, COL_BORDER);
+        g.setTextSize(2);
+        g.setTextColor(COL_AMBER);
+        g.setCursor(20, y + Math.floor((SET_ROW_H - 16) / 2));
+        g.print("Configure sources...");
+        g.setCursor(CONTENT_RIGHT - 16, y + Math.floor((SET_ROW_H - 16) / 2));
+        g.print(">");
       }
 
       renderConfirm() {
@@ -3954,6 +4264,38 @@
         g.print("CANCEL");
       }
 
+      // Mirrors uiRenderPriceConfig() in ui.cpp — same shape as
+      // renderWifiSetup() above (purely informational; the actual add/edit/
+      // reorder/test/Save & Apply form is a laptop-side web page served by
+      // the real firmware's net_config.cpp, which has no simulator
+      // equivalent, same as the Wi-Fi captive portal's own form never did).
+      // DONE just returns to the picker — unlike Wi-Fi setup this isn't a
+      // point of no return, the board never left its Wi-Fi network.
+      renderPriceConfig() {
+        const g = this.gfx;
+        g.fillScreen(COL_BG);
+
+        drawCentered(g, 20, "PRICE SOURCE CONFIG", COL_AMBER, 2);
+
+        const l1 = "ON YOUR LAPTOP (SAME WI-FI), OPEN";
+        drawCaps(g, Math.floor((SCREEN_W - capsWidth(l1)) / 2), 64, l1, COL_TEXT3);
+
+        drawCentered(g, 78, "http://" + (this.ipAddress || "192.168.1.x"), COL_TEXT, 2);
+
+        g.drawFastHLine(EDGE, 108, CONTENT_RIGHT - EDGE, COL_GRID);
+        drawCentered(g, 118, "Sources update live after Save & Apply.", COL_TEXT3, 1);
+        drawCentered(g, 134, "Price updates pause while this page is open.", COL_TEXT3, 1);
+
+        const pressed = this.pressedIn(UI_PCFG_DONE_X0, UI_PCFG_DONE_Y0, UI_PCFG_DONE_X1, UI_PCFG_DONE_Y1);
+        const bw = UI_PCFG_DONE_X1 - UI_PCFG_DONE_X0;
+        const bh = UI_PCFG_DONE_Y1 - UI_PCFG_DONE_Y0;
+        this.drawButtonChrome(g, UI_PCFG_DONE_X0, UI_PCFG_DONE_Y0, bw, bh, 6, pressed);
+        g.setTextSize(2);
+        g.setTextColor(COL_TEXT);
+        g.setCursor(UI_PCFG_DONE_X0 + 32, UI_PCFG_DONE_Y0 + 9);
+        g.print("DONE");
+      }
+
       // ── LOVYANGFX FRAME RENDERER ──
       // Touch feedback border (mirrors uiDrawTouchFlash in ui.cpp): 3px on
       // all 4 sides, right side stopping at CONTENT_RIGHT (screen edge).
@@ -3982,6 +4324,8 @@
           this.renderClock();
         } else if (this.currentPage === "wifi_setup") {
           this.renderWifiSetup();
+        } else if (this.currentPage === "price_cfg") {
+          this.renderPriceConfig();
         } else if (this.currentPage === "splash") {
           this.renderSplash();
         } else if (this.currentPage === "home") {
@@ -4329,30 +4673,6 @@
               g.print(tag);
             }
 
-            // X-axis time ticks: 12h -> 2h, 24h -> 4h, 7D -> daily
-            let tickSec = 7200;
-            let dayLabels = false;
-            if (this.gSettings.rangeIdx === 1) tickSec = 14400;
-            else if (this.gSettings.rangeIdx === 2) { tickSec = 86400; dayLabels = true; }
-
-            g.drawFastHLine(x0, AXIS_Y, plotW, COL_GRID);
-            g.setTextSize(1);
-            g.setTextColor(COL_TEXT3);
-            for (let i = 0; i < count; i++) {
-              if (!validBuf[i]) continue;
-              const r = visibleBuf[i];
-              if (r.openEpoch % tickSec !== 0) continue;
-              const cx = x0 + Math.floor((i * plotW + plotW / 2) / count);
-              g.drawFastVLine(cx, AXIS_Y, 4, COL_BORDER);
-              const tdt = getICTDateTime(r.openEpoch);
-              const lb = dayLabels ? `${tdt.mday}` : `${tdt.hour}`;
-              const w = g.textWidth(lb);
-              let lx = cx - Math.floor(w / 2);
-              if (lx < x0) lx = x0;
-              if (lx + w > x0 + plotW) lx = x0 + plotW - w;
-              g.setCursor(lx, AXIS_Y + 6);
-              g.print(lb);
-            }
           }
 
           // 5. Footer: feed-status pulse + wifi, muted device stats, Home

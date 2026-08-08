@@ -12,8 +12,12 @@ resistive touch, connected via USB serial at `/dev/cu.usbserial-110`.
 
 What it does:
 
-- Polls BTC/USDT price + 24h change from the Binance public REST API
-  (`/api/v3/ticker/24hr`, keyless) at a configurable cadence (default 1s).
+- Polls BTC/USDT price + 24h change from a user-selectable, user-extensible
+  keyless JSON price source (`sources.h`; Binance by default, Kraken
+  pre-seeded as a second option) at a configurable cadence (default 1s). A
+  "Configure sources" web app (`net_config.h/.cpp`), reached from the Price
+  source picker, lets a laptop on the same LAN add/edit/reorder/remove/test
+  further keyless HTTPS JSON APIs.
 - Assembles up to 288 candles (default 5m = 24h) in a RAM ring and persists
   them in a LittleFS flash "mini-database" (`/candles.bin`) that survives
   reboots and power loss; backfills from `/api/v3/klines` on boot and repairs
@@ -106,6 +110,11 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
 ├── net_klines.h/.cpp      # streaming klines parser (no payload buffering)
 ├── net_weather.h/.cpp     # one-shot Open-Meteo fetch (keyless),
 │                          #   ArduinoJson-filtered stream parse
+├── sources.h/.cpp         # price source registry (Binance/Kraken/custom),
+│                          #   NVS blob persistence, generic dotted-JSON-path
+│                          #   lookup shared with net_price.cpp/net_config.cpp
+├── net_config.h/.cpp      # LAN web app (WebServer on the existing STA
+│                          #   connection) for configuring price sources
 ├── settings.h/.cpp        # settings model, NVS persistence, option pickers
 ├── wifi_creds.h/.cpp      # NVS-backed Wi-Fi credentials (separate "wifi"
 │                          #   namespace), fallback to config.h when empty
@@ -145,6 +154,45 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
   WMO weather codes, not OWM-style condition ids — `wmoToCond()` translates
   them into the ranges `drawWeatherIcon()` (ui.cpp) switches on, keeping the
   drawing code provider-agnostic.
+- **Price sources** (`sources.*`, `net_config.*`): live price no longer
+  comes from a hardcoded Binance URL — `SourceCfg` (sources.h) pairs a
+  keyless HTTPS GET URL with dotted JSON paths (`jsonPath()`, shared by
+  `net_price.cpp`'s poll and `net_config.cpp`'s `/api/test`) naming where
+  price/change%/high/low/open live in that API's response, so one struct and
+  parser describe every exchange's shape — flat objects (Binance, MEXC),
+  arrays wrapped in an object (Kraken by pair name, Bybit's `result.list`,
+  Bitget's `data`), and a bare top-level array (Gate.io, hence its paths'
+  leading `"0."`). Six sources ship by default (Binance, Kraken, Bybit,
+  Bitget, MEXC, Gate.io — all BTC/USDT spot); several exchanges report their
+  24h change as a raw **fraction** rather than a percent despite a
+  Binance-alike field name (MEXC's `priceChangePercent`, Bybit's
+  `price24hPcnt`, Bitget's `change24h`) — those sources leave `pChange`
+  empty and set `pOpen` instead so `net_price.cpp` derives a correct percent
+  from `(price/open - 1) * 100`, same as Kraken. Candle backfill
+  (`net_klines.cpp`) is **deliberately Binance-only** regardless of the
+  selected price source — `/api/v3/klines` is a Binance-specific endpoint,
+  unrelated to the generic ticker model. The list persists as a single NVS
+  blob (`"s.srcs"` in the `"ticker"` namespace) rather than settings.cpp's
+  per-field scalar keys, since it's variable-count/variable-content
+  (`SRC_MAX = 24` — a single `nvs_set_blob()` value supports far more than
+  `nvs_set_str()`'s separate, much smaller 4000-byte cap, so the ~10.1KB
+  worst-case blob comfortably fits the "nvs" partition's ~15.6KB ceiling);
+  validation on load is whole-record accept-or-reseed (mirrors `store.cpp`'s
+  candle-record discipline, not `settingsLoad()`'s per-field clamp). The
+  Settings page's "Price source" row (`ROW_SOURCE`) opens a picker whose
+  option list scrolls once it outgrows the screen (fixed-height rows, unlike
+  every other picker here, which shrinks its small fixed option count to
+  fit one screen) — its bottom row, "Configure sources...", is pinned
+  outside the scroll area so it's reachable in one tap regardless of list
+  length, and starts `net_config.cpp`'s `WebServer` on the
+  board's *existing* STA connection (no SoftAP, no reboot, unlike
+  `wifi_portal.*`) — `Page::PRICE_CFG` shows the resulting LAN URL and pauses
+  the normal price/weather/backfill jobs for the duration (same
+  `loop()`-short-circuit shape as `Page::WIFI_SETUP`), freeing the TLS-session
+  heap for the config page's own connections. Saving there validates the
+  whole submitted list before persisting anything (never overwrite a good
+  list with a bad one) and calls `fetchPriceRelease()` so the next price poll
+  hits the new active source immediately, no reboot required.
 - **Heap discipline** (tight heap, important): only one TLS session at a
   time — each mbedTLS session holds ~45KB, so `fetchPriceRelease()` is
   called before a klines backfill (and after price polls when the interval
@@ -168,7 +216,11 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
   not per-row switches. `settingsSet()` returns a bitmask of changed rows and
   auto-adjusts invalid candle-size x range combos that would exceed
   `MAX_CANDLES`; the caller persists the changed rows and applies side
-  effects (`applySettingChange` in the .ino). The settings UI (`ui.cpp`)
+  effects (`applySettingChange` in the .ino). `ROW_SOURCE` is the one row
+  whose value/options come from `sources.cpp`'s registry instead of a
+  `Settings` field (null `ROW_META` entry, like the action-only
+  `ROW_FORGET_AP`, but special-cased in the accessors since it does have a
+  value/options) — see the Price sources note above. The settings UI (`ui.cpp`)
   groups rows under section headers via the `SET_ITEMS` visual model
   (independent of the `ROW_*` enum order); binary rows (On/Off) toggle in
   place without opening the picker, and changing the candle size goes
@@ -197,6 +249,12 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
 - **Simulator parity**: `simulator.html` duplicates firmware constants
   (colors, layout, option tables, timing) and logic in JS. **Any UI or
   settings change in the firmware must be mirrored in `simulator.html`.**
+  Exception: laptop-facing web pages served over the board's own HTTP
+  server (`net_config.cpp`'s config page, `wifi_portal.cpp`'s captive-portal
+  form) have no simulator equivalent — they run entirely off-device in a
+  browser the simulator can't stand in for, so only the *on-device* screens
+  that lead into/out of them (the picker, `Page::PRICE_CFG`'s "open this
+  URL" info screen) need mirroring.
 
 ## Code style and conventions
 
@@ -246,17 +304,28 @@ There is **no automated test suite**. Verification is:
 - `firmware/btc_ticker/config.h` contains WiFi credentials and is
   **gitignored — never commit it**. Only `config.example.h` (placeholders)
   is versioned.
-- All market data comes from Binance's **keyless public REST API**, and
-  weather from Open-Meteo's (also keyless) — no API keys exist or should be
-  added anywhere in this codebase. (`plan.md` explicitly warns against
-  copying a hardcoded CMC API key from a reference project.)
-- TLS certificate verification is disabled (`tls.setInsecure()`) in both
-  `net_http.cpp` and `net_price.cpp` — a deliberate v1 tradeoff for a
-  read-only price ticker; flagged in code comments if that ever changes.
+- All market data comes from **keyless public REST APIs** (Binance/Kraken
+  by default; any user-added price source must be keyless too, enforced at
+  validation — see `sources.cpp`'s `sourcesValidateOne()`), and weather from
+  Open-Meteo's (also keyless) — no API keys exist or should be added
+  anywhere in this codebase. (`plan.md` explicitly warns against copying a
+  hardcoded CMC API key from a reference project.)
+- TLS certificate verification is disabled (`tls.setInsecure()`) in
+  `net_http.cpp`/`net_price.cpp`/`net_config.cpp`'s `/api/test` — a
+  deliberate v1 tradeoff for a read-only price ticker; flagged in code
+  comments if that ever changes.
 - The Wi-Fi setup portal (`wifi_portal.cpp`) is an **open SoftAP** (no
-  password) — same tradeoff class as the TLS point above, chosen so a phone
-  can join with one tap. It's only up while the device is deliberately in
-  setup mode, on premises the owner controls.
-- NVS settings and the LittleFS candle DB are validated/clamped on load
-  (corrupted flash or NVS must not crash or poison the UI) — preserve those
-  validation paths when editing `settingsLoad()` or `storeInit()`.
+  password) — chosen so a phone can join with one tap. It's only up while
+  the device is deliberately in setup mode, on premises the owner controls.
+  The price-source config page (`net_config.cpp`) is the same tradeoff class
+  on the board's *existing* Wi-Fi instead of a SoftAP: no auth, LAN-only,
+  only up while the device is deliberately in `Page::PRICE_CFG`. Both
+  require someone to already be on the owner's network or physically
+  holding the device to trigger.
+- Only `https://` URLs are accepted for price sources (`sourcesValidateOne()`
+  rejects anything else) — a `http://` source would leak the fact that this
+  device polls it, and its response, to anyone on-path.
+- NVS settings, the price-source blob, and the LittleFS candle DB are all
+  validated on load (corrupted flash or NVS must not crash or poison the
+  UI) — preserve those validation paths when editing `settingsLoad()`,
+  `sourcesLoad()`, or `storeInit()`.

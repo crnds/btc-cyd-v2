@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "candles.h"
+#include "sources.h"
 
 Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1};
 
@@ -51,24 +52,34 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {&Settings::showPrice,   ONOFF_LABEL,     2,               "s.spri", 1},
   {&Settings::showDate,    ONOFF_LABEL,     2,               "s.sdat", 1},
   {&Settings::showClock,   ONOFF_LABEL,     2,               "s.sclk", 1},
-  {nullptr,                nullptr,         0,               nullptr,  0},
+  {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_SOURCE: see accessors below
+  {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_FORGET_AP
 };
 
+// ROW_SOURCE's value/options come from sources.cpp's registry (gSrc/
+// gSrcCount/gSrcActive), not a Settings field — its ROW_META entry is null
+// like ROW_FORGET_AP's, but unlike that pure action row it DOES have a value
+// and options, just not ones ROW_META can point a member pointer at (the
+// list is variable-length/variable-content). Special-cased here instead.
 const char* settingsValueLabel(int row) {
+  if (row == ROW_SOURCE) return gSrc[gSrcActive].title;
   const RowMeta& m = ROW_META[row];
   return m.field ? m.labels[gSettings.*m.field] : "";
 }
 
 int settingsOptionCount(int row) {
+  if (row == ROW_SOURCE) return gSrcCount;
   return ROW_META[row].count;
 }
 
 const char* settingsOptionLabel(int row, int idx) {
+  if (row == ROW_SOURCE) return gSrc[idx].title;
   const RowMeta& m = ROW_META[row];
   return m.labels ? m.labels[idx] : "";
 }
 
 uint8_t settingsOptionIndex(int row) {
+  if (row == ROW_SOURCE) return (uint8_t)gSrcActive;
   const RowMeta& m = ROW_META[row];
   return m.field ? gSettings.*m.field : 0;
 }
@@ -113,6 +124,15 @@ uint16_t settingsSet(int row, uint8_t idx) {
   if (row < 0 || row >= ROW_COUNT) return 0;
   if (idx >= (uint8_t)settingsOptionCount(row)) return 0;
   if (idx == settingsOptionIndex(row)) return 0;
+
+  if (row == ROW_SOURCE) {
+    // Must be guarded before the generic body below, which unconditionally
+    // dereferences ROW_META[row].field — null for this row (see ROW_META).
+    // RAM-only, like the generic path: btc_ticker.ino's applyMask() persists
+    // the blob via sourcesSave() when it sees the ROW_SOURCE bit, since
+    // settingsSaveRow() is a no-op here (nothing for it to write).
+    return sourcesSetActive((int)idx) ? (uint16_t)(1u << ROW_SOURCE) : 0;
+  }
 
   uint16_t mask = (uint16_t)(1u << row);
   gSettings.*ROW_META[row].field = idx;

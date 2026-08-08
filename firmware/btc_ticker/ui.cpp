@@ -125,7 +125,7 @@ static const int CONTENT_BOTTOM = 212;
 // edge (AXIS_Y) is fixed; the top grows upward into any strip freed by
 // hiding the price hero and/or the range bar so those pixels aren't wasted.
 static const int CHART_W       = 288;
-static const int AXIS_Y        = 190;  // x-axis hairline; labels live 196..204
+static const int AXIS_Y        = 208;  // plot bottom bound (4px clear of CONTENT_BOTTOM)
 static const int CONTENT_TOP   = 30;   // first content row under the status bar
 static const int CONTENT_TOP_NO_STATUS = EDGE;  // status bar fully empty (no clock, no date)
 // Stacked layout tops (plot is [y0, AXIS_Y)):
@@ -671,36 +671,6 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
     g->print(tag);
   }
 
-  // X-axis time ticks: 12h -> every 2h, 24h -> every 4h, 7D -> daily.
-  // Labels sit in the dedicated strip below the plot so they never fight
-  // the candles.
-  uint32_t tickSec = 7200;
-  bool dayLabels = false;
-  if (gSettings.rangeIdx == 1) tickSec = 14400;
-  else if (gSettings.rangeIdx == 2) { tickSec = 86400; dayLabels = true; }
-
-  g->drawFastHLine(x0, AXIS_Y, plotW, COL_GRID);
-  g->setTextSize(1);
-  g->setTextColor(COL_TEXT3);
-  for (int i = 0; i < count; i++) {
-    CandleRec r;
-    if (!visibleCandle(i, count, haveBucket, currentBucket, r)) continue;
-    if (r.openEpoch % tickSec != 0) continue;
-    int cx = x0 + (i * plotW + plotW / 2) / count;
-    g->drawFastVLine(cx, AXIS_Y, 4, COL_BORDER);
-    time_t tt = (time_t)r.openEpoch;
-    struct tm* tv = localtime(&tt);
-    if (!tv) continue;
-    char lb[4];
-    if (dayLabels) snprintf(lb, sizeof(lb), "%d", tv->tm_mday);
-    else snprintf(lb, sizeof(lb), "%02d", tv->tm_hour);
-    int w = g->textWidth(lb);
-    int lx = cx - w / 2;
-    if (lx < x0) lx = x0;
-    if (lx + w > x0 + plotW) lx = x0 + plotW - w;
-    g->setCursor(lx, AXIS_Y + 6);
-    g->print(lb);
-  }
 }
 
 // Pulse (r=3), vertically centered on the footer row (same center as the
@@ -793,7 +763,8 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 // ── SETTINGS: MODEL ────────────────────────────────────────
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-  "Night schedule", "Force night mode", "Range bar", "Price", "Date", "Clock", "Forget Wi-Fi network"
+  "Night schedule", "Force night mode", "Range bar", "Price", "Date", "Clock", "Price source",
+  "Forget Wi-Fi network"
 };
 
 // One-line explanation shown on each option-picker page. ROW_FORGET_AP has no
@@ -813,6 +784,7 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Show the live price and 24h change.",
   "Show the date in the top status bar.",
   "Show the time in the top status bar.",
+  "Where live price data comes from.",
   ""
 };
 
@@ -837,6 +809,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_NIGHT_FORCE, nullptr},
   {ROW_FORGET_AP, nullptr},
   {0xFF, "BTC TICKER"},
+  {ROW_SOURCE, nullptr},
   {ROW_PRICE_IV, nullptr},
   {ROW_CANDLE_IV, nullptr},
   {ROW_RANGE, nullptr},
@@ -876,15 +849,59 @@ int uiSettingsItemAt(int scrollPx, int ty) {
 // Picker geometry: description at the top, options below it.
 static const int PICK_OPTS_Y = 52;
 
-static int pickerRowH(int n) {
-  if (n <= 4) return 40;
-  return (SCREEN_H - PICK_OPTS_Y) / n;
+// ROW_SOURCE is the one option list with no small fixed size — custom
+// sources are user-addable up to SRC_MAX (sources.h), so unlike every other
+// picker here (small, fixed option counts, all shrunk to fit on one screen)
+// its rows stay a constant SET_ROW_H and the list scrolls instead. The
+// "Configure sources..." action is pinned to the bottom SET_ROW_H band of
+// the screen — outside the scroll area entirely — so it's always reachable
+// in one tap no matter how far down the list is scrolled, rather than
+// requiring a scroll-to-the-end.
+static int pickerRowH(int row, int n) {
+  if (row == ROW_SOURCE) return SET_ROW_H;
+  int avail = SCREEN_H - PICK_OPTS_Y;
+  if (n <= avail / 40) return 40;
+  return avail / n;
 }
 
-int uiPickerOptionAt(int row, int ty) {
+// Bottom of ROW_SOURCE's scrollable option viewport — the pinned
+// "Configure sources..." row occupies the SET_ROW_H band below this, down
+// to the screen edge.
+static int pickerViewBottom() {
+  return SCREEN_H - SET_ROW_H;
+}
+
+// Total scrollable px beyond the viewport for ROW_SOURCE's picker (always 0
+// for every other row, which never scrolls). Caller clamps pickerScroll to
+// this — same contract as uiSettingsMaxScroll().
+int uiPickerMaxScroll(int row) {
+  if (row != ROW_SOURCE) return 0;
+  int contentH = settingsOptionCount(row) * SET_ROW_H;
+  int viewH = pickerViewBottom() - PICK_OPTS_Y;
+  int max = contentH - viewH;
+  return max > 0 ? max : 0;
+}
+
+int uiPickerOptionAt(int row, int scrollPx, int ty) {
   int n = settingsOptionCount(row);
-  if (n < 1 || ty < PICK_OPTS_Y) return -1;
-  int idx = (ty - PICK_OPTS_Y) / pickerRowH(n);
+  if (n < 1) return -1;
+
+  if (row == ROW_SOURCE) {
+    // Pinned "Configure sources..." row lives at a fixed screen position,
+    // unaffected by scroll — checked first since a scrolled-down option
+    // list would otherwise land rows in this same y range. Its hit result
+    // is the sentinel index `n`, one past the last real option;
+    // btc_ticker.ino's handleTap() recognizes that and enters config mode
+    // instead of calling settingsSet().
+    if (ty >= pickerViewBottom()) return n;
+    if (ty < PICK_OPTS_Y) return -1;
+    int idx = (ty - PICK_OPTS_Y + scrollPx) / SET_ROW_H;
+    return (idx >= 0 && idx < n) ? idx : -1;
+  }
+
+  if (ty < PICK_OPTS_Y) return -1;
+  int rowH = pickerRowH(row, n);
+  int idx = (ty - PICK_OPTS_Y) / rowH;
   return idx < n ? idx : -1;
 }
 
@@ -951,8 +968,12 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
     g->setCursor(12, y + (SET_ROW_H - 8) / 2);
     g->print(SETTINGS_ROW_LABELS[row]);
 
-    if (settingsOptionCount(row) == 2) {
+    if (settingsOptionCount(row) == 2 && row != ROW_SOURCE) {
       // Binary setting: toggle switch, taps flip it in place (no picker).
+      // ROW_SOURCE is excluded unconditionally (not just when its count
+      // happens to be 2) — the list is user-extensible via Configure
+      // sources, and the picker also carries that config-mode entry, so
+      // this row must always open the picker, never toggle.
       drawToggle(g, CONTENT_RIGHT - 42, y + 12, settingsOptionIndex(row) == 1);
     } else {
       const char* val = settingsValueLabel(row);
@@ -985,7 +1006,7 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
   uiDrawFooter(g, fs);
 }
 
-void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row) {
+void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row, int scrollPx) {
   g->fillScreen(COL_BG);
   drawSettingsTitle(g, SETTINGS_ROW_LABELS[row], true);
 
@@ -996,9 +1017,18 @@ void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row) {
 
   int n = settingsOptionCount(row);
   int cur = settingsOptionIndex(row);
-  int rowH = pickerRowH(n);
+  int rowH = pickerRowH(row, n);
+  // Only ROW_SOURCE scrolls (see pickerRowH()'s comment) — every other
+  // picker's rows already fit in [PICK_OPTS_Y, SCREEN_H) with no clipping
+  // or offset needed, same as before this row ever existed.
+  bool scrollable = (row == ROW_SOURCE);
+  int viewBottom = scrollable ? pickerViewBottom() : SCREEN_H;
+
+  if (scrollable) g->setClipRect(0, PICK_OPTS_Y, SCREEN_W, viewBottom - PICK_OPTS_Y);
+
   for (int i = 0; i < n; i++) {
-    int y = PICK_OPTS_Y + i * rowH;
+    int y = PICK_OPTS_Y + i * rowH - (scrollable ? scrollPx : 0);
+    if (scrollable && (y + rowH <= PICK_OPTS_Y || y >= viewBottom)) continue;  // scrolled off, skip the draw
     int cy = y + rowH / 2;
     bool sel = i == cur;
 
@@ -1021,6 +1051,40 @@ void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row) {
 
     g->drawFastHLine(12, y + rowH - 1, CONTENT_RIGHT - 12, COL_GRID);
   }
+
+  if (!scrollable) return;
+  g->clearClipRect();
+
+  // Scrollbar thumb, flush against CONTENT_RIGHT — mirrors uiRenderSettings().
+  int maxScroll = uiPickerMaxScroll(row);
+  if (maxScroll > 0) {
+    int viewH = viewBottom - PICK_OPTS_Y;
+    int listH = viewH + maxScroll;
+    int thumbH = viewH * viewH / listH;
+    if (thumbH < 12) thumbH = 12;
+    int thumbY = PICK_OPTS_Y + (viewH - thumbH) * scrollPx / maxScroll;
+    g->fillRect(CONTENT_RIGHT - 2, thumbY, 2, thumbH, COL_BORDER);
+  }
+
+  // Pinned "Configure sources..." row — fixed screen position, drawn after
+  // clearClipRect() so it's never affected by the scroll clip/offset above
+  // (see pickerViewBottom()'s comment for why). Sharing
+  // uiPickerOptionAt()'s sentinel index `n` for its hit box. A brighter
+  // hairline (vs. the COL_GRID row separators above) marks it as leaving
+  // the radio-list, and the amber chevron/label match the settings list's
+  // own "opens something else" affordance (uiRenderSettings()'s chevron rows).
+  int y = viewBottom;
+  if (pressedIn(0, y, CONTENT_RIGHT, y + SET_ROW_H)) {
+    g->fillRect(0, y, CONTENT_RIGHT, SET_ROW_H, COL_PANEL_HI);
+  }
+  g->drawFastHLine(0, y, CONTENT_RIGHT, COL_BORDER);
+  g->setTextSize(2);
+  g->setTextColor(COL_AMBER);
+  g->setCursor(20, y + (SET_ROW_H - 16) / 2);
+  g->print("Configure sources...");
+  int chevX = CONTENT_RIGHT - 16;
+  g->setCursor(chevX, y + (SET_ROW_H - 16) / 2);
+  g->print(">");
 }
 
 void uiRenderConfirm(lgfx::LovyanGFX* g, int row, int idx) {
@@ -1135,6 +1199,41 @@ void uiRenderWifiSetup(lgfx::LovyanGFX* g, const char* apSsid) {
   g->setTextColor(COL_TEXT);
   g->setCursor(UI_WIFI_SETUP_CANCEL_X0 + 24, UI_WIFI_SETUP_CANCEL_Y0 + 9);
   g->print("CANCEL");
+}
+
+// ── PRICE SOURCE CONFIG ─────────────────────────────────────
+// Shown after picking "Configure sources..." at the bottom of the Price
+// source picker. Same shape as uiRenderWifiSetup() above (purely
+// informational — the actual add/edit/reorder/test/Save & Apply form is a
+// laptop-side web page served by net_config.cpp, not drawn on this resistive
+// touch panel), but unlike Wi-Fi setup this isn't a point of no return: the
+// board stays on its existing Wi-Fi connection throughout, and DONE just
+// returns to the picker.
+void uiRenderPriceConfig(lgfx::LovyanGFX* g, const char* ipStr) {
+  g->fillScreen(COL_BG);
+
+  drawCentered(g, 20, "PRICE SOURCE CONFIG", COL_AMBER, 2);
+
+  const char* l1 = "ON YOUR LAPTOP (SAME WI-FI), OPEN";
+  drawCaps(g, (SCREEN_W - capsWidth(l1)) / 2, 64, l1, COL_TEXT3);
+
+  drawCentered(g, 78, ipStr, COL_TEXT, 2);
+
+  g->drawFastHLine(EDGE, 108, CONTENT_RIGHT - EDGE, COL_GRID);
+  drawCentered(g, 118, "Sources update live after Save & Apply.", COL_TEXT3, 1);
+  drawCentered(g, 134, "Price updates pause while this page is open.", COL_TEXT3, 1);
+
+  // DONE button — same outlined/pressed-fill pattern as the Wi-Fi setup
+  // page's Cancel button, just a different label (this isn't a destructive
+  // exit, it's just "I'm finished").
+  bool pressed = pressedIn(UI_PCFG_DONE_X0, UI_PCFG_DONE_Y0, UI_PCFG_DONE_X1, UI_PCFG_DONE_Y1);
+  int bw = UI_PCFG_DONE_X1 - UI_PCFG_DONE_X0;
+  int bh = UI_PCFG_DONE_Y1 - UI_PCFG_DONE_Y0;
+  drawButtonChrome(g, UI_PCFG_DONE_X0, UI_PCFG_DONE_Y0, bw, bh, 6, pressed);
+  g->setTextSize(2);
+  g->setTextColor(COL_TEXT);
+  g->setCursor(UI_PCFG_DONE_X0 + 32, UI_PCFG_DONE_Y0 + 9);
+  g->print("DONE");
 }
 
 // ── FULL-SCREEN CLOCK ──────────────────────────────────────

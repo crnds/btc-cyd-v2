@@ -75,8 +75,11 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
 
 // Renders the option-picker page for settings row `row`: a one-line
 // description of the setting, then every option as a radio row with the
-// current one highlighted.
-void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row);
+// current one highlighted. `scrollPx` only matters for ROW_SOURCE (the one
+// picker whose option count is unbounded, up to SRC_MAX custom sources) —
+// every other row ignores it, since their small fixed option counts always
+// fit on one screen. Caller clamps to uiPickerMaxScroll(row).
+void uiRenderSettingsPicker(lgfx::LovyanGFX* g, int row, int scrollPx);
 
 // Renders the full-screen confirmation page shown before applying a
 // destructive settings change (currently: candle size, which wipes the
@@ -90,6 +93,18 @@ void uiRenderConfirm(lgfx::LovyanGFX* g, int row, int idx);
 // the compiled config.h network). Takes the SSID as a parameter rather than
 // including wifi_portal.h, so ui.cpp stays presentation-only.
 void uiRenderWifiSetup(lgfx::LovyanGFX* g, const char* apSsid);
+
+// Renders the full-screen "PRICE SOURCE CONFIG" page shown after picking
+// "Configure sources..." at the bottom of the Price source picker: a LAN
+// URL to open on a laptop (the config web page itself is served by
+// net_config.cpp; ui.cpp stays presentation-only, same reason
+// uiRenderWifiSetup() takes its SSID as a parameter instead of including
+// wifi_portal.h) + a DONE button. Unlike Wi-Fi setup, this page is not a
+// point of no return — DONE just returns to the Price source picker,
+// leaving whatever was last saved (or nothing, if the user never hit Save &
+// Apply on the web page) in effect. `ipStr` is the device's current LAN IP,
+// already formatted by the caller.
+void uiRenderPriceConfig(lgfx::LovyanGFX* g, const char* ipStr);
 
 // Renders the full-screen boot splash shown only when there is no cached
 // candle data yet (fresh device, or right after a candle-size change wipes
@@ -164,10 +179,18 @@ int uiSettingsItemAt(int scrollPx, int ty);
 // (>= 0). Caller clamps settingsScroll to this.
 int uiSettingsMaxScroll();
 
+// Total scrollable px beyond the viewport for ROW_SOURCE's picker (always 0
+// for every other row — see uiRenderSettingsPicker()'s doc comment). Caller
+// clamps pickerScroll to this, same contract as uiSettingsMaxScroll().
+int uiPickerMaxScroll(int row);
+
 // Maps a tap at absolute screen y `ty` on the picker page to an option
-// index for `row`, or -1 if the tap missed every option row. Shares the
-// picker's layout math with uiRenderSettingsPicker.
-int uiPickerOptionAt(int row, int ty);
+// index for `row`, or -1 if the tap missed every option row (or, for
+// ROW_SOURCE, the sentinel index settingsOptionCount(row) if it hit the
+// pinned "Configure sources..." row instead). `scrollPx` only matters for
+// ROW_SOURCE, same as uiRenderSettingsPicker()'s. Shares the picker's
+// layout math with uiRenderSettingsPicker.
+int uiPickerOptionAt(int row, int scrollPx, int ty);
 
 // Maps a tap at absolute screen (x, y) on the HOME page to a tile slot
 // index (0..UI_HOME_SLOT_COUNT-1, row-major left-to-right/top-to-bottom),
@@ -211,3 +234,9 @@ static const int UI_WIFI_SETUP_CANCEL_X0 = 100;
 static const int UI_WIFI_SETUP_CANCEL_X1 = 220;
 static const int UI_WIFI_SETUP_CANCEL_Y0 = 190;
 static const int UI_WIFI_SETUP_CANCEL_Y1 = 224;
+
+// Price config page (uiRenderPriceConfig) DONE button, shared with hit-testing.
+static const int UI_PCFG_DONE_X0 = 100;
+static const int UI_PCFG_DONE_X1 = 220;
+static const int UI_PCFG_DONE_Y0 = 190;
+static const int UI_PCFG_DONE_Y1 = 224;

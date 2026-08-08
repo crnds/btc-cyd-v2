@@ -1,9 +1,13 @@
 // BTC/USDT ticker + clock + candlestick dashboard for the CYD board
-// (ESP32-2432S028R). Price from Binance REST, up to 288 candles with a
-// LittleFS ring-file mini-database surviving reboots/power loss. Candle
-// size, chart range, price fetch cadence, chart style, brightness, night
-// mode (red-only UI 23:00-08:00, plus a manual force-on), and screen
-// orientation are all user-configurable from the Settings page.
+// (ESP32-2432S028R). Live price comes from a user-selectable, user-
+// extensible keyless JSON API (sources.h; Binance by default, Kraken
+// pre-seeded as a second option) — up to 288 candles with a LittleFS
+// ring-file mini-database surviving reboots/power loss, backfilled from
+// Binance's klines endpoint specifically (candle backfill is deliberately
+// Binance-only regardless of the live price source — see sources.h). Candle
+// size, chart range, price fetch cadence, price source, chart style,
+// brightness, night mode (red-only UI 23:00-08:00, plus a manual force-on),
+// and screen orientation are all user-configurable from the Settings page.
 //
 // Navigation is an iPad-style home screen: Page::HOME shows a 4x3 grid of
 // square app tiles (BTC TICKER, CLOCK, Settings); tapping a tile launches
@@ -27,7 +31,9 @@
 #include "net_price.h"
 #include "net_klines.h"
 #include "net_weather.h"
+#include "net_config.h"
 #include "settings.h"
+#include "sources.h"
 #include "ui.h"
 #include "wifi_creds.h"
 #include "wifi_portal.h"
@@ -125,7 +131,7 @@ uint32_t priceOkMs = 0;
 WeatherData gWeather{};
 uint32_t weatherOkMs = 0;  // millis() of last successful weather fetch, 0 = never
 
-enum class Page : uint8_t { DASHBOARD, SETTINGS, CLOCK, WIFI_SETUP, SPLASH, HOME, WEATHER, CALENDAR };
+enum class Page : uint8_t { DASHBOARD, SETTINGS, CLOCK, WIFI_SETUP, SPLASH, HOME, WEATHER, CALENDAR, PRICE_CFG };
 static Page currentPage = Page::HOME;
 
 // Single source of truth for the HOME tile grid's slot->app mapping (see
@@ -144,6 +150,7 @@ static uint32_t splashStartMs = 0;
 static const uint32_t SPLASH_TIMEOUT_MS = 20000;
 static int settingsScroll = 0;  // px, 0..uiSettingsMaxScroll()
 static int pickerRow = -1;      // -1 = settings list, >=0 = option picker for that row
+static int pickerScroll = 0;    // px, 0..uiPickerMaxScroll(pickerRow) — only ROW_SOURCE scrolls
 static int confirmIdx = -1;     // >=0 = confirmation page showing, pending option idx for pickerRow
 static uint8_t clockMode = UI_CLOCK_MODE_SPLIT;  // cycles on whole-screen tap
 
@@ -202,6 +209,10 @@ static void applyMask(uint16_t mask) {
 for (int r = 0; r < ROW_COUNT; r++) {
 if (mask & (1u << r)) settingsSaveRow(prefs, r);
 }
+// ROW_SOURCE isn't a Settings field (settingsSaveRow() is a no-op for it,
+// see settings.cpp's ROW_META) — its own blob is the store, saved here
+// explicitly instead.
+if (mask & (1u << ROW_SOURCE)) sourcesSave(prefs);
 applySettingChange(mask);
 }
 
@@ -215,6 +226,22 @@ if (currentPage == Page::WIFI_SETUP) {
 if (tx >= UI_WIFI_SETUP_CANCEL_X0 && tx < UI_WIFI_SETUP_CANCEL_X1 &&
     ty >= UI_WIFI_SETUP_CANCEL_Y0 && ty < UI_WIFI_SETUP_CANCEL_Y1) {
 esp_restart();
+}
+return;
+}
+
+if (currentPage == Page::PRICE_CFG) {
+// DONE is the only control on this page; unlike Wi-Fi setup this isn't a
+// point of no return — the board stayed on its existing Wi-Fi connection
+// throughout, so leaving just tears down the config web server and
+// returns to the picker the user left, keeping whatever was last saved.
+if (tx >= UI_PCFG_DONE_X0 && tx < UI_PCFG_DONE_X1 &&
+    ty >= UI_PCFG_DONE_Y0 && ty < UI_PCFG_DONE_Y1) {
+priceCfgStop();
+currentPage = Page::SETTINGS;
+pickerRow = ROW_SOURCE;
+pickerScroll = 0;  // the list may have grown/shrunk via the web page
+renderIfDue(true);
 }
 return;
 }
@@ -317,9 +344,21 @@ renderIfDue(true);
 }
 return;
 }
-int idx = uiPickerOptionAt(pickerRow, ty);
+int idx = uiPickerOptionAt(pickerRow, pickerScroll, ty);
 if (idx >= 0) {
-if (idx == settingsOptionIndex(pickerRow)) {
+if (pickerRow == ROW_SOURCE && idx == settingsOptionCount(ROW_SOURCE)) {
+// "Configure sources..." sentinel row (uiPickerOptionAt()'s comment) —
+// not a value change, so it skips settingsSet() entirely. Release the
+// price poll's TLS session first (one mbedTLS session at a time, same
+// discipline as Forget Wi-Fi network above) before the config web
+// server needs its own connections.
+fetchPriceRelease();
+priceCfgStart();
+currentPage = Page::PRICE_CFG;
+pickerRow = -1;
+confirmIdx = -1;
+renderIfDue(true);
+} else if (idx == settingsOptionIndex(pickerRow)) {
 pickerRow = -1;  // re-tapped the current value: just close the picker
 renderIfDue(true);
 } else if (pickerRow == ROW_CANDLE_IV) {
@@ -346,11 +385,15 @@ if (row == ROW_FORGET_AP) {
 // being >= 0; see handleTap's confirm-page branch above).
 confirmIdx = 0;
 pickerRow = row;
-} else if (settingsOptionCount(row) == 2) {
+} else if (settingsOptionCount(row) == 2 && row != ROW_SOURCE) {
 // Binary setting: the row IS the switch — flip in place, no picker.
+// ROW_SOURCE is excluded unconditionally (not just when its count happens
+// to be 2) — see ui.cpp's uiRenderSettings() for the matching guard on
+// the drawing side.
 applyMask(settingsSet(row, (uint8_t)(1 - settingsOptionIndex(row))));
 } else {
 pickerRow = row;
+pickerScroll = 0;
 }
 renderIfDue(true);
 }
@@ -376,10 +419,27 @@ if (touchDown && !touchWasDown) {
 pressX = tx;
 pressY = ty;
 dragging = false;
-dragStartScroll = settingsScroll;
+dragStartScroll = (pickerRow == ROW_SOURCE) ? pickerScroll : settingsScroll;
 } else if (touchDown && touchWasDown) {
-// move: only the settings list scrolls
-if (currentPage == Page::SETTINGS && pickerRow < 0) {
+// move: the settings list scrolls, and so does ROW_SOURCE's picker (the
+// one option list with no small fixed size, up to SRC_MAX custom
+// sources — see ui.cpp's pickerRowH()). Every other picker's option
+// count is small and fixed, so it always fits on one screen and never
+// scrolls.
+if (currentPage == Page::SETTINGS && pickerRow == ROW_SOURCE) {
+int dy = (int)ty - pressY;
+if (dragging || abs(dy) > DRAG_THRESHOLD_PX) {
+dragging = true;
+int maxScroll = uiPickerMaxScroll(ROW_SOURCE);
+int s = dragStartScroll - dy;
+if (s < 0) s = 0;
+if (s > maxScroll) s = maxScroll;
+if (s != pickerScroll) {
+pickerScroll = s;
+renderIfDue(true);
+}
+}
+} else if (currentPage == Page::SETTINGS && pickerRow < 0) {
 int dy = (int)ty - pressY;
 if (dragging || abs(dy) > DRAG_THRESHOLD_PX) {
 dragging = true;
@@ -560,6 +620,13 @@ gfx.setRotation(gSettings.flip ? 3 : 1);
 }
 if (mask & (1u << ROW_PRICE_IV)) {
 jobs[0].interval = settingsPriceIntervalMs();
+jobs[0].next = millis();
+}
+if (mask & (1u << ROW_SOURCE)) {
+// New source is possibly a different host — the persistent keep-alive
+// session is per-host, so it must re-begin, and re-poll right away
+// rather than waiting out whatever's left of the current interval.
+fetchPriceRelease();
 jobs[0].next = millis();
 }
 if (mask & (1u << ROW_CANDLE_IV)) {
@@ -769,10 +836,14 @@ fs.ramPct = ramUsagePct();
 
 if (currentPage == Page::SETTINGS) {
   if (confirmIdx >= 0 && pickerRow >= 0) uiRenderConfirm(g, pickerRow, confirmIdx);
-  else if (pickerRow >= 0) uiRenderSettingsPicker(g, pickerRow);
+  else if (pickerRow >= 0) uiRenderSettingsPicker(g, pickerRow, pickerScroll);
   else uiRenderSettings(g, settingsScroll, fs);
 } else if (currentPage == Page::WIFI_SETUP) {
   uiRenderWifiSetup(g, WIFI_PORTAL_SSID);
+} else if (currentPage == Page::PRICE_CFG) {
+  char ipStr[24];
+  snprintf(ipStr, sizeof(ipStr), "http://%s", WiFi.localIP().toString().c_str());
+  uiRenderPriceConfig(g, ipStr);
 } else if (currentPage == Page::SPLASH) {
   uiRenderSplash(g, WiFi.status() == WL_CONNECTED, millis() - splashStartMs);
 } else if (currentPage == Page::CLOCK) {
@@ -837,6 +908,7 @@ Serial.println("[frame] sprite alloc FAILED, drawing direct (will flicker)");
 prefs.begin("ticker", false);
 prefs.remove("briIdx");  // legacy key, superseded by settings.h's "s.bri"
 settingsLoad(prefs);
+sourcesLoad(prefs);
 
 // Restore the page the user was actually looking at (HOME, dashboard, or
 // one of the full-screen clock faces) so a reset/power-cycle doesn't bounce
@@ -893,6 +965,17 @@ if (currentPage == Page::WIFI_SETUP) {
 // No internet in AP mode — none of the normal 24/7 job/backfill/restart
 // logic has anything to do. Just service the setup portal and touch.
 wifiPortalLoop();
+handleTouch();
+renderIfDue();
+delay(10);
+return;
+}
+if (currentPage == Page::PRICE_CFG) {
+// Wi-Fi stays up (unlike WIFI_SETUP's AP mode), but price/weather/backfill
+// jobs are paused so the config web server's connections aren't competing
+// with them for the one-TLS-session-at-a-time heap budget — the dashboard
+// isn't on screen anyway. Normal jobs catch up immediately on exit.
+priceCfgLoop();
 handleTouch();
 renderIfDue();
 delay(10);
