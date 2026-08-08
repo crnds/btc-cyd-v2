@@ -53,6 +53,12 @@ extern int gSrcActive;  // 0..gSrcCount-1
 // or a record failing structural checks (NUL-terminated fields, non-empty
 // title/pPrice, url starting "https://") is dropped; zero valid records
 // (fresh device, or corrupted NVS) reseeds the built-in defaults below.
+// Separately, once a valid blob is loaded, any built-in default whose url
+// isn't already in the list is appended (see mergeMissingDefaults() in
+// sources.cpp) — this is what makes a firmware upgrade that adds a new
+// default (e.g. Bitstamp/Coinbase Pro) show up on a device that already has
+// a saved list, without disturbing the user's own entries or active
+// selection; the merged list is saved back immediately.
 // Call once from setup(), right after settingsLoad(prefs).
 void sourcesLoad(Preferences& p);
 

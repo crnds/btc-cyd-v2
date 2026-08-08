@@ -184,7 +184,13 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
   `nvs_set_str()`'s separate, much smaller 4000-byte cap, so the ~10.1KB
   worst-case blob comfortably fits the "nvs" partition's ~15.6KB ceiling);
   validation on load is whole-record accept-or-reseed (mirrors `store.cpp`'s
-  candle-record discipline, not `settingsLoad()`'s per-field clamp). The
+  candle-record discipline, not `settingsLoad()`'s per-field clamp).
+  Separately, `sourcesLoad()` also merges any built-in default missing from
+  an otherwise-valid saved list (matched by `url`, so a device already
+  provisioned before a new default was added — e.g. Bitstamp/Coinbase Pro —
+  still picks it up on the next boot, without disturbing the user's own
+  entries/active selection) and re-persists immediately if it changed
+  anything. The
   Settings page's "Price source" row (`ROW_SOURCE`) opens a picker whose
   option list scrolls once it outgrows the screen (fixed-height rows, unlike
   every other picker here, which shrinks its small fixed option count to

@@ -78,6 +78,33 @@ static void seedDefaults() {
   gSrcActive = 0;
 }
 
+// A firmware upgrade that adds a new built-in source (e.g. Bitstamp/
+// Coinbase Pro added after six shipped) would otherwise never reach a
+// device that already has a *valid* blob saved — the loader below only
+// falls back to DEFAULT_SOURCES on an empty/corrupt blob, never merges into
+// a good one. This appends any default not already present, matched by
+// `url` (not `title`): the URL is the source's real identity — polling the
+// same endpoint twice under two titles is the failure mode worth avoiding,
+// whereas a user renaming a default's title is cosmetic and shouldn't cause
+// a duplicate. Never reorders or replaces existing entries, so a user's own
+// edits and gSrcActive are untouched. Returns true if anything was added.
+static bool mergeMissingDefaults() {
+  bool changed = false;
+  int nDefaults = sizeof(DEFAULT_SOURCES) / sizeof(DEFAULT_SOURCES[0]);
+  for (int d = 0; d < nDefaults && gSrcCount < SRC_MAX; d++) {
+    bool present = false;
+    for (int i = 0; i < gSrcCount; i++) {
+      if (strcmp(gSrc[i].url, DEFAULT_SOURCES[d].url) == 0) { present = true; break; }
+    }
+    if (!present) {
+      gSrc[gSrcCount++] = DEFAULT_SOURCES[d];
+      changed = true;
+      Serial.printf("sources: merged missing default \"%s\"\n", DEFAULT_SOURCES[d].title);
+    }
+  }
+  return changed;
+}
+
 // A field must contain a NUL within its own buffer — otherwise a torn/
 // corrupted write could run string functions off the end of the struct.
 static bool hasNul(const char* s, size_t n) {
@@ -154,6 +181,8 @@ void sourcesLoad(Preferences& p) {
   gSrcActive = (hdr.activeIdx < valid) ? hdr.activeIdx : 0;
   Serial.printf("sources: loaded %d/%d valid, active=%d (%s)\n", valid, hdr.count, gSrcActive,
                 gSrc[gSrcActive].title);
+
+  if (mergeMissingDefaults()) sourcesSave(p);
 }
 
 void sourcesSave(Preferences& p) {
