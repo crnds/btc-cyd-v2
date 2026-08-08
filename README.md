@@ -4,7 +4,7 @@
 (ESP32-2432S028R). See `plan.md` for the full design.
 
 The live price source is user-selectable (Binance, Kraken, Bybit, Bitget,
-MEXC, and Gate.io — all BTC/USDT spot — ship as defaults) and
+MEXC, Gate.io, Bitstamp, and Coinbase Pro ship as defaults) and
 user-extensible: picking "Configure sources..." from the Price source
 picker puts the board's existing Wi-Fi
 connection into a LAN-only config mode, serving a small web page from the

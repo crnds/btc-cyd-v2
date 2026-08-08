@@ -1270,7 +1270,7 @@
     // Binance-only regardless of the selected source (see fetchKlines()) —
     // untouched by any of this.
     //
-    // Six keyless BTC/USDT(-equivalent) exchanges, every shape/field
+    // Eight keyless BTC/USDT(-equivalent) exchanges, every shape/field
     // confirmed against a live request (not guessed from docs — exchanges
     // reuse field *names* across different *semantics*, see below):
     //  - Kraken: nested under its pair name "XBTUSDT"; no ready-made
@@ -1285,6 +1285,12 @@
     //    the leading "0." in every path; its change_percentage is already
     //    a proper percent (verified by cross-checking against the other
     //    five exchanges' simultaneous readings).
+    //  - Bitstamp/Coinbase Pro: BTC/USD (fiat pair, not USDT) rather than
+    //    BTC/USDT like the other six — tracks within a few bps, immaterial
+    //    for a dashboard. Bitstamp's percent_change_24 is a ready-made
+    //    percent; Coinbase Pro's /stats endpoint has no change% field, so
+    //    pOpen derives it (its /ticker endpoint has price/bid/ask but no
+    //    high/low/open, hence using /stats instead).
     const SOURCE_DEFAULTS = [
       { title: "Binance", url: "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
         pPrice: "lastPrice", pChange: "priceChangePercent", pHigh: "highPrice", pLow: "lowPrice", pOpen: "" },
@@ -1301,6 +1307,10 @@
         pPrice: "lastPrice", pChange: "", pHigh: "highPrice", pLow: "lowPrice", pOpen: "openPrice" },
       { title: "Gate.io", url: "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT",
         pPrice: "0.last", pChange: "0.change_percentage", pHigh: "0.high_24h", pLow: "0.low_24h", pOpen: "" },
+      { title: "Bitstamp", url: "https://www.bitstamp.net/api/v2/ticker/btcusd/",
+        pPrice: "last", pChange: "percent_change_24", pHigh: "high", pLow: "low", pOpen: "" },
+      { title: "Coinbase Pro", url: "https://api.exchange.coinbase.com/products/BTC-USD/stats",
+        pPrice: "last", pChange: "", pHigh: "high", pLow: "low", pOpen: "open" },
     ];
     // Module-level (not a `this.` field) same as CANDLE_SECONDS above —
     // read directly by the free settingsOptionCount/Label/ValueLabel/Index

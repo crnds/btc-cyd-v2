@@ -162,13 +162,19 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
   parser describe every exchange's shape — flat objects (Binance, MEXC),
   arrays wrapped in an object (Kraken by pair name, Bybit's `result.list`,
   Bitget's `data`), and a bare top-level array (Gate.io, hence its paths'
-  leading `"0."`). Six sources ship by default (Binance, Kraken, Bybit,
-  Bitget, MEXC, Gate.io — all BTC/USDT spot); several exchanges report their
+  leading `"0."`). Eight sources ship by default (Binance, Kraken, Bybit,
+  Bitget, MEXC, Gate.io, Bitstamp, Coinbase Pro); the first six are all
+  BTC/USDT spot, while Bitstamp and Coinbase Pro are BTC/**USD** (fiat, not
+  a stablecoin pair — tracks within a few bps, immaterial for a dashboard
+  but a real instrument difference). Several exchanges report their
   24h change as a raw **fraction** rather than a percent despite a
   Binance-alike field name (MEXC's `priceChangePercent`, Bybit's
   `price24hPcnt`, Bitget's `change24h`) — those sources leave `pChange`
   empty and set `pOpen` instead so `net_price.cpp` derives a correct percent
-  from `(price/open - 1) * 100`, same as Kraken. Candle backfill
+  from `(price/open - 1) * 100`, same as Kraken (and, for the same
+  no-ready-made-percent reason, Coinbase Pro — whose `/stats` endpoint is
+  used instead of `/ticker` since only `/stats` has open/high/low/last in
+  one response). Candle backfill
   (`net_klines.cpp`) is **deliberately Binance-only** regardless of the
   selected price source — `/api/v3/klines` is a Binance-specific endpoint,
   unrelated to the generic ticker model. The list persists as a single NVS

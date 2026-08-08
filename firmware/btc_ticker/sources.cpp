@@ -16,7 +16,7 @@ struct __attribute__((packed)) SrcBlobHeader {
   uint8_t activeIdx;
 };
 
-// Six keyless BTC/USDT(-equivalent) exchange APIs — see sources.h's header
+// Eight keyless BTC/USDT(-equivalent) exchange APIs — see sources.h's header
 // comment for why paths are dotted strings, not per-exchange code. Every
 // field/response shape below was confirmed against a live request, not
 // guessed from docs (exchanges reuse field *names* across very different
@@ -42,7 +42,17 @@ struct __attribute__((packed)) SrcBlobHeader {
 //    jsonPath() both support indexing the root variant directly. Its
 //    change_percentage is already a proper percent (verified against a
 //    manual (last-open)/open recompute), so pChange is used directly here.
-static const SourceCfg DEFAULT_SOURCES[6] = {
+//  - Bitstamp: flat object, BTC/USD (not USDT — a fiat pair, not a
+//    stablecoin one, though the two track within a few bps). percent_change_24
+//    is a ready-made percent (verified against (last/open_24-1)*100), same
+//    shape class as Binance/Gate.io.
+//  - Coinbase Pro (the exchange's public market-data API, rebranded
+//    "Coinbase Exchange" but still commonly called Coinbase Pro): also
+//    BTC/USD. Uses the /stats endpoint rather than /ticker because /ticker
+//    has price/bid/ask but no high/low/open — /stats has open/high/low/last,
+//    covering all four fields from one URL. No ready-made change%, so pOpen
+//    is used, same derivation as Kraken/Bybit/Bitget/MEXC.
+static const SourceCfg DEFAULT_SOURCES[8] = {
   {"Binance", "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
    "lastPrice", "priceChangePercent", "highPrice", "lowPrice", ""},
   {"Kraken", "https://api.kraken.com/0/public/Ticker?pair=XBTUSDT",
@@ -56,6 +66,10 @@ static const SourceCfg DEFAULT_SOURCES[6] = {
    "lastPrice", "", "highPrice", "lowPrice", "openPrice"},
   {"Gate.io", "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT",
    "0.last", "0.change_percentage", "0.high_24h", "0.low_24h", ""},
+  {"Bitstamp", "https://www.bitstamp.net/api/v2/ticker/btcusd/",
+   "last", "percent_change_24", "high", "low", ""},
+  {"Coinbase Pro", "https://api.exchange.coinbase.com/products/BTC-USD/stats",
+   "last", "", "high", "low", "open"},
 };
 
 static void seedDefaults() {
