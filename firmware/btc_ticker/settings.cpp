@@ -2,7 +2,7 @@
 #include "candles.h"
 #include "sources.h"
 
-Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1};
+Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1};
 
 // 1% is first in order (1%, 5%, 25%, 50%, 75%, 100%, Auto).
 // getAutoBrightnessVal() maps to indices 1-5 as its 5 LDR levels,
@@ -20,6 +20,10 @@ const uint32_t RANGE_SEC[RANGE_COUNT] = {12UL * 3600, 24UL * 3600, 7UL * 24 * 36
 const char* const RANGE_LABEL[RANGE_COUNT] = {"12h", "24h", "7D"};
 
 const char* const STYLE_LABEL[STYLE_COUNT] = {"Red/Green", "Black/White", "Line"};
+
+// Blue-light reduction levels (see uiSetNightShift in ui.cpp) — manual-only,
+// no schedule, unlike the red-only night mode.
+const char* const NSHIFT_LABEL[NSHIFT_COUNT] = {"Off", "Mild", "Strong"};
 
 static const char* const ONOFF_LABEL[2] = {"Off", "On"};
 
@@ -48,6 +52,7 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {&Settings::styleIdx,    STYLE_LABEL,     STYLE_COUNT,     "s.sty",  0},
   {&Settings::nightEn,     ONOFF_LABEL,     2,               "s.nit",  1},
   {&Settings::nightForce,  ONOFF_LABEL,     2,               "s.nf",   0},
+  {&Settings::nightShift,  NSHIFT_LABEL,    NSHIFT_COUNT,    "s.nsh",  0},
   {&Settings::rangeBar,    ONOFF_LABEL,     2,               "s.rbar", 1},
   {&Settings::showPrice,   ONOFF_LABEL,     2,               "s.spri", 1},
   {&Settings::showDate,    ONOFF_LABEL,     2,               "s.sdat", 1},

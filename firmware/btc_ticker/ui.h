@@ -164,6 +164,16 @@ void uiDrawTouchFlash(lgfx::LovyanGFX* g);
 // Idempotent; call before each render with the currently-desired state.
 void uiSetNightMode(bool on);
 
+// Night Shift: warms every UI color by cutting the blue channel (macOS
+// Night Shift / Windows Night Light style) — distinct from the red-only
+// night mode above. `level`: 0 = normal colors, 1 = Mild, 2 = Strong
+// (indices into NSHIFT_LABEL). Manual-only by design: the caller passes
+// gSettings.nightShift every frame, no schedule logic anywhere. Night mode
+// takes precedence when both are active — red-only already contains no
+// blue. Cheap and idempotent like uiSetNightMode: only actual transitions
+// touch the palette / COL_* globals.
+void uiSetNightShift(uint8_t level);
+
 // Tells the UI where a finger is currently pressed (or that it was
 // released), so renderers can draw pressed-state highlights (settings rows,
 // home tiles). Call on every touch state change, before renderIfDue(true).

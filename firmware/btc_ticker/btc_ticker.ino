@@ -7,7 +7,9 @@
 // Binance-only regardless of the live price source — see sources.h). Candle
 // size, chart range, price fetch cadence, price source, chart style,
 // brightness, night mode (red-only UI 23:00-08:00, plus a manual force-on),
-// and screen orientation are all user-configurable from the Settings page.
+// night shift (blue-light reduction, manual Off/Mild/Strong — distinct from
+// the red-only night mode), and screen orientation are all user-configurable
+// from the Settings page.
 //
 // Navigation is an iPad-style home screen: Page::HOME shows a 4x3 grid of
 // square app tiles (BTC TICKER, CLOCK, Settings); tapping a tile launches
@@ -643,10 +645,11 @@ if (mask & (1u << ROW_RANGE)) {
 backfillDoneOnce = false;
 backfillNextMs = millis();
 }
-// ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_RANGEBAR, ROW_SHOW_PRICE,
-// ROW_SHOW_DATE and ROW_SHOW_CLOCK need no side effect — the next render
-// reads gSettings / applies uiSetNightMode directly (and reflows chart
-// height when price / range bar / status bar are hidden).
+// ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_NIGHT_SHIFT, ROW_RANGEBAR,
+// ROW_SHOW_PRICE, ROW_SHOW_DATE and ROW_SHOW_CLOCK need no side effect — the
+// next render reads gSettings / applies uiSetNightMode + uiSetNightShift
+// directly (and reflows chart height when price / range bar / status bar are
+// hidden).
 }
 
 // ── WiFi supervisor ────────────────────────────────────────
@@ -822,6 +825,10 @@ renderedOnce = true;
 
 bool night = nightModeActive();
 uiSetNightMode(night);
+// Night Shift is manual-only (no schedule): pass the setting straight
+// through. When red-only night mode is also active it wins inside ui.cpp —
+// red already contains no blue.
+uiSetNightShift(gSettings.nightShift);
 applyNightBrightness(night);
 
 // Every page below except Wi-Fi setup/Splash ends with the shared footer

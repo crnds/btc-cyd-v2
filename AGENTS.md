@@ -34,9 +34,11 @@ What it does:
   full-screen ambient clock (split analog+24h digital, or analog/digital
   only — cycle by whole-screen tap). Settings is a touch-driven list that
   configures brightness, 180° flip, price/candle intervals, time range,
-  chart style (Red/Green, Black/White, Line), and night mode (red-only UI +
-  5% brightness 23:00-08:00, plus manual force-on); a "Forget Wi-Fi network"
-  row under a NETWORK section clears any stored Wi-Fi credentials and puts
+  chart style (Red/Green, Black/White, Line), night mode (red-only UI +
+  5% brightness 23:00-08:00, plus manual force-on), and night shift (warmer
+  colors via blue-channel reduction — manual Off/Mild/Strong, no schedule;
+  distinct from the red-only night mode); a "Forget Wi-Fi network"
+  row under GLOBAL clears any stored Wi-Fi credentials and puts
   the device into a SoftAP + captive-portal setup mode ("Find Access Mode")
   so a phone can submit a new network without a reflash. Weather shows
   current conditions + today's hi/lo (top), the next 6 hours (middle strip),
@@ -217,7 +219,13 @@ firmware/btc_ticker/       # the arduino-cli sketch (dir name == sketch name)
   (`ui.cpp`) so palette output matches RGB565 pixel-for-pixel (a 4-bit
   palette holds 16 entries — don't exceed that); `uiUsePalette()` remaps
   all `COL_*` constants to palette indices. Night mode swaps the palette
-  to red-only luminance values.
+  to red-only luminance values; night shift (`uiSetNightShift()`) swaps it to
+  blue-reduced "warm" variants instead (`warm()` in `ui.cpp`, Mild = blue
+  x35% + green x95%, Strong = blue x20% + green x85%). Both funnel through the
+  same `applyColors()` swap, resolved by `resolveColors()` with precedence
+  red-only night mode > night shift > normal (red-only already has no blue);
+  the feed-pulse dot's per-pixel direct-to-panel path uses the matching
+  `resolveColor()` helper so the two can't drift.
 - **Settings** (`settings.*`): `gSettings` persisted field-by-field in NVS
   Preferences (namespace `"ticker"`, keys `s.*`), loaded with clamping. Every
   row's field/label-array/option-count/NVS-key/default lives in one

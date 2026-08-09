@@ -11,6 +11,7 @@ enum SettingRow : uint8_t {
   ROW_STYLE,
   ROW_NIGHT,
   ROW_NIGHT_FORCE,
+  ROW_NIGHT_SHIFT,
   ROW_RANGEBAR,
   ROW_SHOW_PRICE,
   ROW_SHOW_DATE,
@@ -32,6 +33,7 @@ struct Settings {
   uint8_t styleIdx;     // index into STYLE_LABEL (ChartStyle), default 0 (Red/Green)
   uint8_t nightEn;      // 0 = off, 1 = red-only UI 23:00-08:00, default 1 (on)
   uint8_t nightForce;   // 0 = schedule only, 1 = force night mode on, default 0
+  uint8_t nightShift;   // index into NSHIFT_LABEL (blue-light reduction), default 0 (Off)
   uint8_t rangeBar;     // 0 = hide the 24h range position bar, 1 = show, default 1
   uint8_t showPrice;    // 0 = hide the big price + 24h change, 1 = show, default 1
   uint8_t showDate;     // 0 = hide the status-bar date, 1 = show, default 1
@@ -57,6 +59,9 @@ extern const char* const RANGE_LABEL[RANGE_COUNT];
 
 static const int STYLE_COUNT = 3;
 extern const char* const STYLE_LABEL[STYLE_COUNT];
+
+static const int NSHIFT_COUNT = 3;
+extern const char* const NSHIFT_LABEL[NSHIFT_COUNT];
 
 inline uint32_t settingsCandleSeconds() { return CANDLE_IV_SEC[gSettings.candleIvIdx]; }
 inline int settingsVisibleCount() {

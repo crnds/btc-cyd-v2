@@ -59,6 +59,7 @@ static uint16_t COL_BLUE      = COL_BASE[15];
 // direct-to-panel fallback, where the COL_* globals hold real RGB565 values.
 static lgfx::LGFX_Sprite* paletteSpr = nullptr;
 static bool nightOn = false;
+static uint8_t shiftLevel = 0;  // NSHIFT_LABEL index: 0 = off, 1 = Mild, 2 = Strong
 
 // Luminance in the red channel only (green/blue zeroed) — the whole UI keeps
 // its contrast but renders in pure red.
@@ -68,6 +69,36 @@ static uint16_t redOnly(uint16_t c) {
   uint32_t b8 = ((c & 0x1F) * 255 + 15) / 31;
   uint32_t lum = (r8 * 299 + g8 * 587 + b8 * 114) / 1000;
   return (uint16_t)((lum & 0xF8) << 8);
+}
+
+// Night Shift: scales the blue channel down to `bluePct` percent and the
+// green channel to `greenPct` percent (a green cut is what makes it read as
+// "warm" on this panel — pure blue scaling alone just looks like dim
+// cyan-gray). Integer-only channel math in 5/6/5 space, same style as
+// redOnly(). Red is untouched: it's the channel night-shifted displays keep.
+static uint16_t warm(uint16_t c, uint8_t bluePct, uint8_t greenPct) {
+  uint32_t r = (c >> 11) & 0x1F;
+  uint32_t g = ((c >> 5) & 0x3F) * greenPct / 100;
+  uint32_t b = (c & 0x1F) * bluePct / 100;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+// Per-level warm strengths (index = shiftLevel - 1). Mild was 50/100 and
+// nearly invisible on this already-amber UI (HOME icons barely moved); 35/95
+// keeps a clear step under Strong without looking identical to it.
+static const uint8_t WARM_BLUE_PCT[2]  = {35, 20};
+static const uint8_t WARM_GREEN_PCT[2] = {95, 85};
+
+// Per-COL_BASE-slot resolution for the rare paths that draw straight to the
+// panel outside applyColors()' scope (the feed-pulse dot's fast blink, see
+// uiDrawFeedPulse) — keeps the three color states (normal / warm / red-only)
+// in one place so they can't drift from applyColors().
+static uint16_t resolveColor(int slot) {
+  if (nightOn) return redOnly(COL_BASE[slot]);
+  if (shiftLevel > 0) {
+    return warm(COL_BASE[slot], WARM_BLUE_PCT[shiftLevel - 1], WARM_GREEN_PCT[shiftLevel - 1]);
+  }
+  return COL_BASE[slot];
 }
 
 static void applyColors(const uint16_t* rgb) {
@@ -83,19 +114,44 @@ static void applyColors(const uint16_t* rgb) {
   COL_BLUE = rgb[15];
 }
 
+// Picks the color array for the current night-mode/night-shift state and
+// pushes it through applyColors(). Precedence: red-only night mode > night
+// shift > normal — red-only already has zero blue, so warming it would be a
+// no-op anyway. Called by both setters below after a state change; the next
+// render picks the new colors up.
+static void resolveColors() {
+  static uint16_t nightCols[COL_COUNT];
+  static uint16_t warmCols[2][COL_COUNT];
+  static bool colsInit = false;
+  if (!colsInit) {
+    for (int i = 0; i < COL_COUNT; i++) {
+      nightCols[i] = redOnly(COL_BASE[i]);
+      for (int l = 0; l < 2; l++) {
+        warmCols[l][i] = warm(COL_BASE[i], WARM_BLUE_PCT[l], WARM_GREEN_PCT[l]);
+      }
+    }
+    colsInit = true;
+  }
+  applyColors(nightOn ? nightCols : (shiftLevel > 0 ? warmCols[shiftLevel - 1] : COL_BASE));
+}
+
 // Switch the whole UI between normal and red-only colors. Cheap and
 // idempotent — renderIfDue calls it every frame; only actual transitions
 // touch the palette / COL_* globals. Next render picks the new colors up.
 void uiSetNightMode(bool on) {
   if (on == nightOn) return;
   nightOn = on;
-  static uint16_t nightCols[COL_COUNT];
-  static bool nightInit = false;
-  if (!nightInit) {
-    for (int i = 0; i < COL_COUNT; i++) nightCols[i] = redOnly(COL_BASE[i]);
-    nightInit = true;
-  }
-  applyColors(on ? nightCols : COL_BASE);
+  resolveColors();
+}
+
+// Night Shift level (0 = off, 1 = Mild, 2 = Strong) — see the declaration in
+// ui.h for the manual-only design and the night-mode precedence. Same
+// cheap/idempotent contract as uiSetNightMode().
+void uiSetNightShift(uint8_t level) {
+  if (level > 2) level = 2;  // corrupt NVS can't index past warmCols
+  if (level == shiftLevel) return;
+  shiftLevel = level;
+  resolveColors();
 }
 
 void uiUsePalette(lgfx::LGFX_Sprite& spr) {
@@ -686,7 +742,8 @@ void uiDrawFeedPulse(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t priceOkMs)
   // uiUsePalette()) and fillCircle wants the index; when `g` is the raw
   // panel (the fast direct-to-panel path in updateFeedPulse(), or the
   // sprite-alloc-failed fallback), it needs a real RGB565 value instead.
-  // Resolve per-call against COL_BASE/night so this works for both targets.
+  // Resolve per-call (resolveColor covers normal/warm/red-only) so this
+  // works for both targets.
   int slot;
   bool pulse = false;
   if (!wifiConnected) {
@@ -713,7 +770,7 @@ void uiDrawFeedPulse(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t priceOkMs)
   if (paletteSpr && g == static_cast<lgfx::LovyanGFX*>(paletteSpr)) {
     color = (uint16_t)finalSlot;
   } else {
-    color = nightOn ? redOnly(COL_BASE[finalSlot]) : COL_BASE[finalSlot];
+    color = resolveColor(finalSlot);
   }
   g->fillCircle(EDGE + 3, 226, 3, color);
 }
@@ -763,8 +820,8 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 // ── SETTINGS: MODEL ────────────────────────────────────────
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-  "Night schedule", "Force night mode", "Range bar", "Price", "Date", "Clock", "Price source",
-  "Forget Wi-Fi network"
+  "Night schedule", "Force night mode", "Night shift", "Range bar", "Price", "Date", "Clock",
+  "Price source", "Forget Wi-Fi network"
 };
 
 // One-line explanation shown on each option-picker page. ROW_FORGET_AP has no
@@ -780,6 +837,7 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Candle colors, monochrome, or a line chart.",
   "Dim red-only screen from 23:00 to 08:00.",
   "Keep night mode on, ignoring the schedule.",
+  "Warmer screen colors (less blue light).",
   "Show today's low-to-high position bar.",
   "Show the live price and 24h change.",
   "Show the date in the top status bar.",
@@ -807,6 +865,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_FLIP, nullptr},
   {ROW_NIGHT, nullptr},
   {ROW_NIGHT_FORCE, nullptr},
+  {ROW_NIGHT_SHIFT, nullptr},
   {ROW_FORGET_AP, nullptr},
   {0xFF, "BTC TICKER"},
   {ROW_SOURCE, nullptr},
