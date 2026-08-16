@@ -13,12 +13,17 @@ enum SettingRow : uint8_t {
   ROW_NIGHT_FORCE,
   ROW_NIGHT_SHIFT,
   ROW_RANGEBAR,
+  ROW_CDC_ZONE,
   ROW_SHOW_PRICE,
   ROW_SHOW_DATE,
   ROW_SHOW_CLOCK,
   ROW_SOURCE,      // reads/writes sources.cpp's registry, not a Settings field —
                    // see settings.cpp's ROW_META entry and accessor special-cases
   ROW_FORGET_AP,   // action row (no value/options) — see settings.cpp switches
+  ROW_PREV_CANDLE_IV,  // hidden — remembers candleIvIdx from before CDC Action Zone
+                       // forced it; never in SET_ITEMS, see settingsSet()'s
+                       // ROW_CDC_ZONE case
+  ROW_PREV_RANGE,      // hidden — remembers rangeIdx the same way
   ROW_COUNT
 };
 
@@ -35,9 +40,12 @@ struct Settings {
   uint8_t nightForce;   // 0 = schedule only, 1 = force night mode on, default 0
   uint8_t nightShift;   // index into NSHIFT_LABEL (blue-light reduction), default 0 (Off)
   uint8_t rangeBar;     // 0 = hide the 24h range position bar, 1 = show, default 1
+  uint8_t cdcZone;      // 0 = off (default), 1 = on — CDC Action Zone V3 trend coloring on candle charts
   uint8_t showPrice;    // 0 = hide the big price + 24h change, 1 = show, default 1
   uint8_t showDate;     // 0 = hide the status-bar date, 1 = show, default 1
   uint8_t showClock;    // 0 = hide the status-bar clock, 1 = show, default 1
+  uint8_t prevCandleIvIdx;  // hidden — candleIvIdx to restore when CDC Action Zone turns off, default 0 (5m)
+  uint8_t prevRangeIdx;     // hidden — rangeIdx to restore when CDC Action Zone turns off, default 1 (24h)
 };
 extern Settings gSettings;
 
@@ -49,11 +57,11 @@ static const int PRICE_IV_COUNT = 5;
 extern const uint32_t PRICE_IV_MS[PRICE_IV_COUNT];
 extern const char* const PRICE_IV_LABEL[PRICE_IV_COUNT];
 
-static const int CANDLE_IV_COUNT = 5;
+static const int CANDLE_IV_COUNT = 6;
 extern const uint32_t CANDLE_IV_SEC[CANDLE_IV_COUNT];
 extern const char* const CANDLE_IV_LABEL[CANDLE_IV_COUNT];   // also the Binance interval strings
 
-static const int RANGE_COUNT = 3;
+static const int RANGE_COUNT = 4;
 extern const uint32_t RANGE_SEC[RANGE_COUNT];
 extern const char* const RANGE_LABEL[RANGE_COUNT];
 
@@ -88,9 +96,15 @@ void settingsSaveRow(Preferences& p, int row);
 
 // Sets `row` to option `idx` (picked from the option-picker page). If the
 // resulting candle-size x range combination would need more than MAX_CANDLES
-// visible candles, auto-adjusts the *other* of that pair back into range
-// (setting candle size snaps range down to 24h; setting range snaps candle
-// size up to 1h). Returns a bitmask (1u<<row) of every row that changed, so
-// the caller knows which ones to persist and re-apply; 0 if nothing changed.
-// uint16_t because ROW_COUNT can exceed 8 (uint8_t would drop bits 8+).
-uint16_t settingsSet(int row, uint8_t idx);
+// visible candles, auto-adjusts the *other* of that pair to the nearest value
+// that fits. ROW_CDC_ZONE is special-cased: it forces candleIvIdx/rangeIdx to
+// 1d/30D while turning on (remembering the prior values) and restores them
+// when turning back off — see settingsRowLocked() below. Returns a bitmask
+// (1u<<row) of every row that changed, so the caller knows which ones to
+// persist and re-apply; 0 if nothing changed.
+// uint32_t because ROW_COUNT can exceed 16 (uint16_t would drop bits 16+).
+uint32_t settingsSet(int row, uint8_t idx);
+
+// True while `row` (Candle size or Time range) is forced to CDC Action
+// Zone's 1d/30D view and shouldn't respond to taps.
+bool settingsRowLocked(int row);

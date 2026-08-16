@@ -2,7 +2,7 @@
 #include "candles.h"
 #include "sources.h"
 
-Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1};
+Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1};
 
 // 1% is first in order (1%, 5%, 25%, 50%, 75%, 100%, Auto).
 // getAutoBrightnessVal() maps to indices 1-5 as its 5 LDR levels,
@@ -13,11 +13,11 @@ const char* const BRI_LABEL[BRI_COUNT] = {"1%", "5%", "25%", "50%", "75%", "100%
 const uint32_t PRICE_IV_MS[PRICE_IV_COUNT] = {1000, 5000, 10000, 60000, 300000};
 const char* const PRICE_IV_LABEL[PRICE_IV_COUNT] = {"1s", "5s", "10s", "1m", "5m"};
 
-const uint32_t CANDLE_IV_SEC[CANDLE_IV_COUNT] = {300, 900, 1800, 3600, 14400};
-const char* const CANDLE_IV_LABEL[CANDLE_IV_COUNT] = {"5m", "15m", "30m", "1h", "4h"};
+const uint32_t CANDLE_IV_SEC[CANDLE_IV_COUNT] = {300, 900, 1800, 3600, 14400, 86400};
+const char* const CANDLE_IV_LABEL[CANDLE_IV_COUNT] = {"5m", "15m", "30m", "1h", "4h", "1d"};
 
-const uint32_t RANGE_SEC[RANGE_COUNT] = {12UL * 3600, 24UL * 3600, 7UL * 24 * 3600};
-const char* const RANGE_LABEL[RANGE_COUNT] = {"12h", "24h", "7D"};
+const uint32_t RANGE_SEC[RANGE_COUNT] = {12UL * 3600, 24UL * 3600, 7UL * 24 * 3600, 30UL * 24 * 3600};
+const char* const RANGE_LABEL[RANGE_COUNT] = {"12h", "24h", "7D", "30D"};
 
 const char* const STYLE_LABEL[STYLE_COUNT] = {"Red/Green", "Black/White", "Line"};
 
@@ -54,11 +54,14 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {&Settings::nightForce,  ONOFF_LABEL,     2,               "s.nf",   0},
   {&Settings::nightShift,  NSHIFT_LABEL,    NSHIFT_COUNT,    "s.nsh",  0},
   {&Settings::rangeBar,    ONOFF_LABEL,     2,               "s.rbar", 1},
+  {&Settings::cdcZone,     ONOFF_LABEL,     2,               "s.cdcz", 0},
   {&Settings::showPrice,   ONOFF_LABEL,     2,               "s.spri", 1},
   {&Settings::showDate,    ONOFF_LABEL,     2,               "s.sdat", 1},
   {&Settings::showClock,   ONOFF_LABEL,     2,               "s.sclk", 1},
   {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_SOURCE: see accessors below
   {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_FORGET_AP
+  {&Settings::prevCandleIvIdx, CANDLE_IV_LABEL, CANDLE_IV_COUNT, "s.pciv", 0},  // hidden, never in SET_ITEMS
+  {&Settings::prevRangeIdx,    RANGE_LABEL,     RANGE_COUNT,     "s.prng", 1},  // hidden, never in SET_ITEMS
 };
 
 // ROW_SOURCE's value/options come from sources.cpp's registry (gSrc/
@@ -125,7 +128,7 @@ void settingsSaveRow(Preferences& p, int row) {
   p.putUChar(m.nvsKey, gSettings.*m.field);
 }
 
-uint16_t settingsSet(int row, uint8_t idx) {
+uint32_t settingsSet(int row, uint8_t idx) {
   if (row < 0 || row >= ROW_COUNT) return 0;
   if (idx >= (uint8_t)settingsOptionCount(row)) return 0;
   if (idx == settingsOptionIndex(row)) return 0;
@@ -136,21 +139,59 @@ uint16_t settingsSet(int row, uint8_t idx) {
     // RAM-only, like the generic path: btc_ticker.ino's applyMask() persists
     // the blob via sourcesSave() when it sees the ROW_SOURCE bit, since
     // settingsSaveRow() is a no-op here (nothing for it to write).
-    return sourcesSetActive((int)idx) ? (uint16_t)(1u << ROW_SOURCE) : 0;
+    return sourcesSetActive((int)idx) ? (uint32_t)(1u << ROW_SOURCE) : 0;
   }
 
-  uint16_t mask = (uint16_t)(1u << row);
+  if (row == ROW_CDC_ZONE) {
+    // Forces Candle size / Time range to 1d / 30D while on (ui.cpp/
+    // btc_ticker.ino use settingsRowLocked() to lock those rows in the UI
+    // while this is set) and restores whatever they were when turning back
+    // off. Including ROW_CANDLE_IV/ROW_RANGE in the returned mask reuses
+    // applyMask()/applySettingChange()'s existing persist + candle-reset/
+    // backfill side effects for those rows unchanged.
+    gSettings.cdcZone = idx;
+    if (idx) {
+      gSettings.prevCandleIvIdx = gSettings.candleIvIdx;
+      gSettings.prevRangeIdx    = gSettings.rangeIdx;
+      gSettings.candleIvIdx = 5;  // "1d"  — CANDLE_IV_LABEL's last entry
+      gSettings.rangeIdx    = 3;  // "30D" — RANGE_LABEL's last entry
+    } else {
+      gSettings.candleIvIdx = gSettings.prevCandleIvIdx;
+      gSettings.rangeIdx    = gSettings.prevRangeIdx;
+    }
+    return (uint32_t)(1u << ROW_CDC_ZONE) | (uint32_t)(1u << ROW_CANDLE_IV) |
+           (uint32_t)(1u << ROW_RANGE) | (uint32_t)(1u << ROW_PREV_CANDLE_IV) |
+           (uint32_t)(1u << ROW_PREV_RANGE);
+  }
+
+  uint32_t mask = (uint32_t)(1u << row);
   gSettings.*ROW_META[row].field = idx;
 
   uint32_t count = RANGE_SEC[gSettings.rangeIdx] / CANDLE_IV_SEC[gSettings.candleIvIdx];
   if (count > (uint32_t)MAX_CANDLES) {
     if (row == ROW_CANDLE_IV) {
-      gSettings.rangeIdx = 1;  // 7D -> 24h
-      mask |= (uint16_t)(1u << ROW_RANGE);
+      // Shrink to the widest range that still fits this candle size.
+      for (int r = RANGE_COUNT - 1; r >= 0; r--) {
+        if (RANGE_SEC[r] / CANDLE_IV_SEC[gSettings.candleIvIdx] <= (uint32_t)MAX_CANDLES) {
+          gSettings.rangeIdx = (uint8_t)r;
+          break;
+        }
+      }
+      mask |= (uint32_t)(1u << ROW_RANGE);
     } else {
-      gSettings.candleIvIdx = 3;  // 5m/15m/30m -> 1h
-      mask |= (uint16_t)(1u << ROW_CANDLE_IV);
+      // Grow to the smallest candle bucket that still fits this range.
+      for (int c = 0; c < CANDLE_IV_COUNT; c++) {
+        if (RANGE_SEC[gSettings.rangeIdx] / CANDLE_IV_SEC[c] <= (uint32_t)MAX_CANDLES) {
+          gSettings.candleIvIdx = (uint8_t)c;
+          break;
+        }
+      }
+      mask |= (uint32_t)(1u << ROW_CANDLE_IV);
     }
   }
   return mask;
+}
+
+bool settingsRowLocked(int row) {
+  return gSettings.cdcZone && (row == ROW_CANDLE_IV || row == ROW_RANGE);
 }

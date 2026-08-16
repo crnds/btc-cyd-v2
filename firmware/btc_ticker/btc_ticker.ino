@@ -157,7 +157,7 @@ static int confirmIdx = -1;     // >=0 = confirmation page showing, pending opti
 static uint8_t clockMode = UI_CLOCK_MODE_SPLIT;  // cycles on whole-screen tap
 
 static void renderIfDue(bool force = false);
-static void applySettingChange(uint16_t mask);
+static void applySettingChange(uint32_t mask);
 
 // ── touch ──────────────────────────────────────────────────
 // Home: tap a tile to launch BTC TICKER / CLOCK / Settings. Full-screen
@@ -207,7 +207,7 @@ for (uint8_t i = 0; i < RESTORABLE_PAGE_COUNT; i++) {
 
 // Persist every row named by a settingsSet() change-mask and apply side
 // effects (brightness, job intervals, candle reset, ...).
-static void applyMask(uint16_t mask) {
+static void applyMask(uint32_t mask) {
 for (int r = 0; r < ROW_COUNT; r++) {
 if (mask & (1u << r)) settingsSaveRow(prefs, r);
 }
@@ -381,7 +381,9 @@ return;
 if (ty < UI_SET_TITLE_H) return;
 int row = uiSettingsItemAt(settingsScroll, ty);
 if (row >= 0) {
-if (row == ROW_FORGET_AP) {
+if (settingsRowLocked(row)) {
+// Fixed at 1d/30D while CDC Action Zone is on — ignore the tap.
+} else if (row == ROW_FORGET_AP) {
 // Action row, not a value — skip the option picker and go straight
 // to the confirmation page (confirmIdx is unused for this row beyond
 // being >= 0; see handleTap's confirm-page branch above).
@@ -612,7 +614,7 @@ renderIfDue(true);
 }
 
 // ── apply a settings change live (called right after settingsCycle) ──
-static void applySettingChange(uint16_t mask) {
+static void applySettingChange(uint32_t mask) {
 // Brightness itself is applied by applyNightBrightness (called every
 // renderIfDue right after this), which also accounts for night-mode dim —
 // setting it here too would flash the user's chosen brightness on screen

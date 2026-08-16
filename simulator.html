@@ -1026,13 +1026,15 @@
     // Settings constants & helpers (mirrors settings.cpp / ui.cpp)
     const SETTINGS_ROW_LABELS = [
       "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-      "Night schedule", "Force night mode", "Night shift", "Range bar", "Price", "Date", "Clock",
-      "Price source", "Forget Wi-Fi network"
+      "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone",
+      "Price", "Date", "Clock", "Price source", "Forget Wi-Fi network", "", ""
     ];
 
     // ROW_FORGET_AP has no picker page (skips straight to the confirm
     // dialog — see settingsItemAt tap handling below), so its description
-    // slot is unused filler, matching ui.cpp.
+    // slot is unused filler, matching ui.cpp. ROW_PREV_CANDLE_IV/
+    // ROW_PREV_RANGE are hidden bookkeeping (never in SET_ITEMS) — same
+    // unused-filler treatment.
     const SETTINGS_ROW_DESC = [
       "Backlight level. Auto follows ambient light.",
       "Rotate the screen 180 degrees.",
@@ -1044,20 +1046,23 @@
       "Keep night mode on, ignoring the schedule.",
       "Warmer screen colors (less blue light).",
       "Show today's low-to-high position bar.",
+      "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
       "Show the live price and 24h change.",
       "Show the date in the top status bar.",
       "Show the time in the top status bar.",
       "Where live price data comes from.",
+      "",
+      "",
       ""
     ];
 
     const BRI_LABEL = ["1%", "5%", "25%", "50%", "75%", "100%", "Auto"];
     const PRICE_IV_LABEL = ["1s", "5s", "10s", "1m", "5m"];
     const PRICE_IV_MS = [1000, 5000, 10000, 60000, 300000];
-    const CANDLE_IV_LABEL = ["5m", "15m", "30m", "1h", "4h"];
-    const CANDLE_IV_SEC = [300, 900, 1800, 3600, 14400];
-    const RANGE_LABEL = ["12h", "24h", "7D"];
-    const RANGE_SEC = [12 * 3600, 24 * 3600, 7 * 24 * 3600];
+    const CANDLE_IV_LABEL = ["5m", "15m", "30m", "1h", "4h", "1d"];
+    const CANDLE_IV_SEC = [300, 900, 1800, 3600, 14400, 86400];
+    const RANGE_LABEL = ["12h", "24h", "7D", "30D"];
+    const RANGE_SEC = [12 * 3600, 24 * 3600, 7 * 24 * 3600, 30 * 24 * 3600];
     const STYLE_LABEL = ["Red/Green", "Black/White", "Line"];
     // Blue-light reduction levels (mirrors settings.cpp NSHIFT_LABEL) —
     // manual-only, no schedule, unlike the red-only night mode.
@@ -1067,9 +1072,10 @@
     // Row enum values (settings.h)
     const ROW_BRIGHTNESS = 0, ROW_FLIP = 1, ROW_PRICE_IV = 2, ROW_CANDLE_IV = 3,
           ROW_RANGE = 4, ROW_STYLE = 5, ROW_NIGHT = 6, ROW_NIGHT_FORCE = 7,
-          ROW_NIGHT_SHIFT = 8, ROW_RANGEBAR = 9, ROW_SHOW_PRICE = 10,
-          ROW_SHOW_DATE = 11, ROW_SHOW_CLOCK = 12, ROW_SOURCE = 13,
-          ROW_FORGET_AP = 14, ROW_COUNT = 15;
+          ROW_NIGHT_SHIFT = 8, ROW_RANGEBAR = 9, ROW_CDC_ZONE = 10,
+          ROW_SHOW_PRICE = 11, ROW_SHOW_DATE = 12, ROW_SHOW_CLOCK = 13,
+          ROW_SOURCE = 14, ROW_FORGET_AP = 15, ROW_PREV_CANDLE_IV = 16,
+          ROW_PREV_RANGE = 17, ROW_COUNT = 18;
 
     // Grouped settings list model (mirrors SET_ITEMS in ui.cpp). Binary rows
     // (2 options) toggle in place; wider rows open the picker. ROW_FORGET_AP
@@ -1095,6 +1101,7 @@
       { row: ROW_CANDLE_IV },
       { row: ROW_RANGE },
       { row: ROW_STYLE },
+      { row: ROW_CDC_ZONE },
       { row: ROW_SHOW_PRICE },
       { row: ROW_RANGEBAR },
       { row: ROW_SHOW_CLOCK },
@@ -1152,12 +1159,22 @@
       { field: "nightForce",  labels: ONOFF_LABEL },
       { field: "nightShift",  labels: NSHIFT_LABEL },
       { field: "rangeBar",    labels: ONOFF_LABEL },
+      { field: "cdcZone",     labels: ONOFF_LABEL },
       { field: "showPrice",   labels: ONOFF_LABEL },
       { field: "showDate",    labels: ONOFF_LABEL },
       { field: "showClock",   labels: ONOFF_LABEL },
       { field: null,          labels: null },  // ROW_SOURCE: see accessors below
       { field: null,          labels: null },  // ROW_FORGET_AP
+      { field: "prevCandleIvIdx", labels: CANDLE_IV_LABEL },  // hidden, never in SET_ITEMS
+      { field: "prevRangeIdx",    labels: RANGE_LABEL },      // hidden, never in SET_ITEMS
     ];
+
+    // True while `row` (Candle size or Time range) is forced to CDC Action
+    // Zone's 1d/30D view and shouldn't respond to taps. Mirrors settings.cpp's
+    // settingsRowLocked().
+    function settingsRowLocked(row, gSettings) {
+      return gSettings.cdcZone && (row === ROW_CANDLE_IV || row === ROW_RANGE);
+    }
 
     // ROW_SOURCE's value/options come from the gSrc/gSrcCount/gSrcActive
     // source registry below, not a gSettings field — mirrors settings.cpp's
@@ -2350,9 +2367,12 @@
           nightForce: 0,
           nightShift: 0,
           rangeBar: 1,
+          cdcZone: 0,
           showPrice: 1,
           showDate: 1,
-          showClock: 1
+          showClock: 1,
+          prevCandleIvIdx: 0,
+          prevRangeIdx: 1
         };
 
         // Database / RAM Ring Buffer
@@ -2529,9 +2549,12 @@
         // (the firmware's NVS load does the same via per-key defaults)
         if (this.gSettings.rangeBar === undefined) this.gSettings.rangeBar = 1;
         if (this.gSettings.nightShift === undefined) this.gSettings.nightShift = 0;
+        if (this.gSettings.cdcZone === undefined) this.gSettings.cdcZone = 0;
         if (this.gSettings.showPrice === undefined) this.gSettings.showPrice = 1;
         if (this.gSettings.showDate === undefined) this.gSettings.showDate = 1;
         if (this.gSettings.showClock === undefined) this.gSettings.showClock = 1;
+        if (this.gSettings.prevCandleIvIdx === undefined) this.gSettings.prevCandleIvIdx = 0;
+        if (this.gSettings.prevRangeIdx === undefined) this.gSettings.prevRangeIdx = 1;
         CANDLE_SECONDS = CANDLE_IV_SEC[this.gSettings.candleIvIdx];
         // Apply all settings on load EXCEPT the candle-DB wipe: that branch
         // of applySettingChange is for a live user-driven interval change
@@ -2539,9 +2562,10 @@
         // running it on every boot would erase the persisted /candles.bin
         // that's supposed to survive resets, which the firmware never does
         // (settingsLoad() in setup() has no such side effect).
-        // uint16 mask: ROW_COUNT is 15, so bits 8+ (Night shift, Range bar,
-        // Price/Date/Clock, Source) must not be truncated by 0xFF.
-        this.applySettingChange(0xFFFF & ~(1 << ROW_CANDLE_IV));
+        // Build the "every row" mask from ROW_COUNT rather than a hardcoded
+        // 0xFFFF — that already silently dropped bits 16+ once the hidden
+        // ROW_PREV_CANDLE_IV/ROW_PREV_RANGE rows pushed ROW_COUNT past 16.
+        this.applySettingChange(((1 << ROW_COUNT) - 1) & ~(1 << ROW_CANDLE_IV));
       }
 
       initDefaultSettings() {
@@ -2556,9 +2580,12 @@
           nightForce: 0,
           nightShift: 0,
           rangeBar: 1,
+          cdcZone: 0,
           showPrice: 1,
           showDate: 1,
-          showClock: 1
+          showClock: 1,
+          prevCandleIvIdx: 0,
+          prevRangeIdx: 1
         };
       }
 
@@ -2664,6 +2691,28 @@
           return 1 << row;
         }
 
+        if (row === ROW_CDC_ZONE) {
+          // Forces Candle size / Time range to 1d / 30D while on
+          // (settingsRowLocked() locks those rows in the UI while this is
+          // set) and restores whatever they were when turning back off.
+          // Mirrors settings.cpp's settingsSet() ROW_CDC_ZONE case.
+          this.gSettings.cdcZone = idx;
+          if (idx) {
+            this.gSettings.prevCandleIvIdx = this.gSettings.candleIvIdx;
+            this.gSettings.prevRangeIdx = this.gSettings.rangeIdx;
+            this.gSettings.candleIvIdx = 5; // "1d"
+            this.gSettings.rangeIdx = 3;    // "30D"
+          } else {
+            this.gSettings.candleIvIdx = this.gSettings.prevCandleIvIdx;
+            this.gSettings.rangeIdx = this.gSettings.prevRangeIdx;
+          }
+          this.saveSettings();
+          const mask = (1 << ROW_CDC_ZONE) | (1 << ROW_CANDLE_IV) | (1 << ROW_RANGE) |
+                       (1 << ROW_PREV_CANDLE_IV) | (1 << ROW_PREV_RANGE);
+          this.log("INFO", "TOUCH", `CDC Action Zone -> ${idx ? "On (1d/30D forced)" : "Off (restored)"}`);
+          return mask;
+        }
+
         let mask = 1 << row;
         this.gSettings[ROW_META[row].field] = idx;
 
@@ -2671,10 +2720,22 @@
         let count = RANGE_SEC[this.gSettings.rangeIdx] / CANDLE_IV_SEC[this.gSettings.candleIvIdx];
         if (count > 288) {
           if (row === ROW_CANDLE_IV) {
-            this.gSettings.rangeIdx = 1; // 24h
+            // Shrink to the widest range that still fits this candle size.
+            for (let r = RANGE_LABEL.length - 1; r >= 0; r--) {
+              if (RANGE_SEC[r] / CANDLE_IV_SEC[this.gSettings.candleIvIdx] <= 288) {
+                this.gSettings.rangeIdx = r;
+                break;
+              }
+            }
             mask |= 1 << ROW_RANGE;
           } else {
-            this.gSettings.candleIvIdx = 3; // 5m/15m/30m -> 1h
+            // Grow to the smallest candle bucket that still fits this range.
+            for (let c = 0; c < CANDLE_IV_LABEL.length; c++) {
+              if (RANGE_SEC[this.gSettings.rangeIdx] / CANDLE_IV_SEC[c] <= 288) {
+                this.gSettings.candleIvIdx = c;
+                break;
+              }
+            }
             mask |= 1 << ROW_CANDLE_IV;
           }
         }
@@ -2951,7 +3012,9 @@
           if (ty < UI_SET_TITLE_H) return;
           let row = settingsItemAt(this.settingsScroll, ty);
           if (row >= 0) {
-            if (row === ROW_FORGET_AP) {
+            if (settingsRowLocked(row, this.gSettings)) {
+              // Fixed at 1d/30D while CDC Action Zone is on — ignore the tap.
+            } else if (row === ROW_FORGET_AP) {
               // Action row, not a value — skip the picker and go straight
               // to the confirmation page, same as the firmware.
               this.confirmIdx = 0;
@@ -3615,15 +3678,19 @@
           }
 
           const row = item.row;
-          if (this.pressedIn(0, y, CONTENT_RIGHT, y + h)) {
+          const locked = settingsRowLocked(row, this.gSettings);
+          if (!locked && this.pressedIn(0, y, CONTENT_RIGHT, y + h)) {
             g.fillRect(0, y, CONTENT_RIGHT, h, COL_PANEL_HI);
           }
 
           // Label secondary, value primary (the value is the information).
           // Exception: Forget Wi-Fi network is a destructive action, not a
           // value — COL_BAD signals that (paired with the label text).
+          // Candle size / Time range go a third way while CDC Action Zone
+          // forces them (settingsRowLocked()): muted like any other
+          // non-interactive text.
           g.setTextSize(1);
-          g.setTextColor(row === ROW_FORGET_AP ? COL_BAD : COL_TEXT2);
+          g.setTextColor(row === ROW_FORGET_AP ? COL_BAD : (locked ? COL_TEXT3 : COL_TEXT2));
           g.setCursor(12, y + Math.floor((SET_ROW_H - 8) / 2));
           g.print(SETTINGS_ROW_LABELS[row]);
 
@@ -3634,10 +3701,15 @@
             const val = settingsValueLabel(row, this.gSettings);
             const vw = g.textWidth(val);
             const chevX = CONTENT_RIGHT - 16;
-            g.setTextColor(COL_AMBER);
-            g.setCursor(chevX, y + Math.floor((SET_ROW_H - 8) / 2));
-            g.print(">");
-            g.setTextColor(COL_TEXT);
+            if (!locked) {
+              // Amber chevron is the one signal for "opens something else" —
+              // omitting it while locked says "not tappable" with no extra
+              // icon/text, mirrors ui.cpp.
+              g.setTextColor(COL_AMBER);
+              g.setCursor(chevX, y + Math.floor((SET_ROW_H - 8) / 2));
+              g.print(">");
+            }
+            g.setTextColor(locked ? COL_TEXT3 : COL_TEXT);
             g.setCursor(chevX - 8 - vw, y + Math.floor((SET_ROW_H - 8) / 2));
             g.print(val);
           }
@@ -4548,6 +4620,26 @@
           const x0 = EDGE;  // 4
           const plotW = CONTENT_RIGHT - 2 - x0;  // 314
 
+          const style = this.gSettings.styleIdx;
+          // CDC Action Zone V3 (mirrors ui.cpp's drawChart / cdc-v3.md):
+          // FastMA/SlowMA are plain EMA(close,12)/EMA(close,26) — the
+          // source's own smoothing step is a no-op at its default. Bull =
+          // Fast>=Slow; within that trend, "strong" (source's Green/Red) vs.
+          // "weak" (source's Orange/Yellow "Pre Sell" merged into one
+          // Orange, Blue/LBlue "Pre Buy" merged into one Blue).
+          const cdcOn = this.gSettings.cdcZone && style !== 2;
+          const zoneBull = new Array(count);
+          const zoneStrong = new Array(count);
+          // Confirmed buy/sell dots (source's buycond/sellcond + bullish/
+          // bearish debounce) — see the matching comment in ui.cpp.
+          const sigBuy = new Array(count);
+          const sigSell = new Array(count);
+          // Fast/Slow EMA values per bar, for the overlay lines drawn further down.
+          const emaFastArr = new Array(count);
+          const emaSlowArr = new Array(count);
+          let emaFast = 0, emaSlow = 0, haveEma = false;
+          let prevGreen = false, prevRed = false, bullish = false, bearish = false;
+
           const visibleBuf = new Array(count);
           const validBuf = new Array(count).fill(false);
           const haveBucket = this.formingCandle.openEpoch !== 0;
@@ -4586,6 +4678,36 @@
             if (visibleBuf[i].l < rangeMin) rangeMin = visibleBuf[i].l;
             if (visibleBuf[i].h > rangeMax) rangeMax = visibleBuf[i].h;
             haveRange = true;
+
+            if (cdcOn) {
+              const c = visibleBuf[i].c;
+              if (!haveEma) {
+                emaFast = emaSlow = c;
+                haveEma = true;
+              } else {
+                emaFast += (2 / 13) * (c - emaFast);  // EMA(12) on close
+                emaSlow += (2 / 27) * (c - emaSlow);  // EMA(26) on close
+              }
+              emaFastArr[i] = emaFast;
+              emaSlowArr[i] = emaSlow;
+
+              const bull = emaFast >= emaSlow;
+              const strong = bull ? (c > emaFast) : (c < emaFast);
+              zoneBull[i] = bull;
+              zoneStrong[i] = strong;
+
+              const green = bull && strong;
+              const red = !bull && strong;
+              const buycond = green && !prevGreen;
+              const sellcond = red && !prevRed;
+              const prevBullish = bullish, prevBearish = bearish;
+              if (buycond) { bullish = true; bearish = false; }
+              else if (sellcond) { bearish = true; bullish = false; }
+              sigBuy[i] = prevBearish && buycond;
+              sigSell[i] = prevBullish && sellcond;
+              prevGreen = green;
+              prevRed = red;
+            }
           }
 
           if (!haveRange) {
@@ -4617,7 +4739,37 @@
             g.drawFastHLine(x0, yMid, plotW, COL_GRID);
             g.drawFastHLine(x0, yMin, plotW, COL_GRID);
 
-            const style = this.gSettings.styleIdx;
+            // Fast/Slow EMA line overlay + the trend-tinted fill between
+            // them (mirrors ui.cpp). Fast=red, Slow=blue like the source;
+            // the fill is a flat dim green/red band (no alpha in this
+            // canvas's indexed-color model either — kept 1:1 with the
+            // firmware's approximation) drawn before the candles.
+            if (cdcOn) {
+              let havePrevMa = false;
+              let prevFastX = 0, prevFastY = 0, prevSlowX = 0, prevSlowY = 0;
+              for (let i = 0; i < count; i++) {
+                if (!validBuf[i]) {
+                  havePrevMa = false;
+                  continue;
+                }
+                const cx = x0 + Math.floor((i * plotW) / count);
+                const nextX = x0 + Math.floor(((i + 1) * plotW) / count);
+                const wickX = cx + Math.floor((nextX - cx) / 2);
+                const fastY = priceToY(emaFastArr[i]);
+                const slowY = priceToY(emaSlowArr[i]);
+                if (havePrevMa) {
+                  const fillCol = zoneBull[i] ? COL_GOOD_DIM : COL_BAD_DIM;
+                  g.fillTriangle(prevFastX, prevFastY, prevSlowX, prevSlowY, wickX, fastY, fillCol);
+                  g.fillTriangle(prevSlowX, prevSlowY, wickX, fastY, wickX, slowY, fillCol);
+                  g.drawLine(prevFastX, prevFastY, wickX, fastY, COL_BAD);
+                  g.drawLine(prevSlowX, prevSlowY, wickX, slowY, COL_BLUE);
+                }
+                prevFastX = wickX; prevFastY = fastY;
+                prevSlowX = wickX; prevSlowY = slowY;
+                havePrevMa = true;
+              }
+            }
+
             if (style === 2) { // STYLE_LINE: solid dim area under polyline + 2px amber line
               // Quad per segment (two triangles) so spaced candles fill solidly
               // instead of one VLine-per-sample looking like vertical strips.
@@ -4659,7 +4811,7 @@
                 const nextX = x0 + Math.floor(((i + 1) * plotW) / count);
                 const cw = nextX - cx;
                 const wickX = cx + Math.floor(cw / 2);
-                const bull = r.c >= r.o;
+                const bull = cdcOn ? zoneBull[i] : (r.c >= r.o);
                 const forming = haveBucket && (i === count - 1);
 
                 let yH = priceToY(r.h);
@@ -4672,7 +4824,30 @@
                 const bodyLen = Math.max(yO, yC) - yTop + 1;
                 const bodyW = cw >= 3 ? cw - 1 : cw;
 
-                if (style === 0) { // STYLE_RG
+                if (cdcOn) {
+                  // CDC Action Zone: Green (strong bull) / Red (strong bear)
+                  // as before; the "weak" side of each gets its own hue
+                  // instead of a same-hue dim shade — Orange for Pre-Sell
+                  // reuses COL_AMBER/COL_AMBER_DIM (already an orange-ish
+                  // bright/dim pair), Blue for Pre-Buy reuses COL_BLUE (no
+                  // dim counterpart in this palette, so flat). Overrides
+                  // both STYLE_RG's and STYLE_BW's own coloring while the
+                  // toggle is on (mirrors ui.cpp).
+                  let bodyCol, wickCol;
+                  if (bull) {
+                    bodyCol = zoneStrong[i] ? COL_GOOD : COL_AMBER;
+                    wickCol = zoneStrong[i] ? COL_GOOD_DIM : COL_AMBER_DIM;
+                  } else {
+                    bodyCol = zoneStrong[i] ? COL_BAD : COL_BLUE;
+                    wickCol = zoneStrong[i] ? COL_BAD_DIM : COL_BLUE;
+                  }
+                  g.drawFastVLine(wickX, yH, yL - yH + 1, wickCol);
+                  if (forming && cw >= 3) {
+                    g.drawRect(cx, yTop, bodyW, bodyLen, bodyCol);
+                  } else {
+                    g.fillRect(cx, yTop, bodyW, bodyLen, bodyCol);
+                  }
+                } else if (style === 0) { // STYLE_RG
                   g.drawFastVLine(wickX, yH, yL - yH + 1, bull ? COL_GOOD_DIM : COL_BAD_DIM);
                   if (forming && cw >= 3) {
                     // The live candle is hollow — "still forming"
@@ -4687,6 +4862,22 @@
                     else g.fillRect(cx, yTop, bodyW, bodyLen, COL_BW_BULL_DIM);
                   } else {
                     g.fillRect(cx, yTop, bodyW, bodyLen, COL_TEXT);
+                  }
+                }
+
+                // Confirmed sell (red, above the bar) / buy (green, below
+                // the bar) — mirrors ui.cpp's dot rendering.
+                if (cdcOn) {
+                  const dotR = 2;
+                  if (sigSell[i]) {
+                    let dy = yH - dotR - 3;
+                    if (dy < CHART_Y0) dy = CHART_Y0;
+                    g.fillCircle(wickX, dy, dotR, COL_BAD);
+                  }
+                  if (sigBuy[i]) {
+                    let dy = yL + dotR + 3;
+                    if (dy > CHART_Y0 + CHART_H - 1) dy = CHART_Y0 + CHART_H - 1;
+                    g.fillCircle(wickX, dy, dotR, COL_GOOD);
                   }
                 }
               }

@@ -565,6 +565,36 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
   bool haveBucket = formingCandle.openEpoch != 0;
   uint32_t currentBucket = haveBucket ? formingCandle.openEpoch / candleSeconds : 0;
 
+  ChartStyle style = (ChartStyle)gSettings.styleIdx;
+
+  // CDC Action Zone V3 (Piriya33, cdc-v3.md): FastMA/SlowMA are plain
+  // EMA(close,12)/EMA(close,26) — the source's own smoothing step
+  // (xsmooth, default 1) is a no-op at its default, so there's no extra
+  // smoothing of price before the EMAs. Bull = Fast>=Slow; within that
+  // trend, "strong" (price already past Fast, source's Green/Red) vs.
+  // "weak" (price hasn't confirmed yet, source's Orange/Yellow "Pre Sell"
+  // merged into one Orange, and Blue/LBlue "Pre Buy" merged into one Blue —
+  // the two-tier split source draws by further checking price vs. Slow
+  // isn't reproduced, only the single extra color per side that was asked
+  // for). Computed once per bar, oldest-to-newest, alongside the range scan
+  // below so the later draw loop can just look it up.
+  bool cdcOn = gSettings.cdcZone && style != STYLE_LINE;
+  static bool zoneBull[MAX_CANDLES];
+  static bool zoneStrong[MAX_CANDLES];
+  // Confirmed buy/sell dots (source's buycond/sellcond + bullish/bearish
+  // debounce): fires only on the first bar of a Green (buy) or Red (sell)
+  // run, and only if the run right before it was the opposite color, so
+  // re-entering Green twice without ever going Red first doesn't re-fire.
+  static bool sigBuy[MAX_CANDLES];
+  static bool sigSell[MAX_CANDLES];
+  // Fast/Slow EMA values per bar, for the overlay lines drawn further down.
+  static float emaFastArr[MAX_CANDLES];
+  static float emaSlowArr[MAX_CANDLES];
+  float emaFast = 0, emaSlow = 0;
+  bool haveEma = false;
+  bool prevGreen = false, prevRed = false;
+  bool bullish = false, bearish = false;
+
   float rangeMin = 1e18f, rangeMax = -1e18f;
   bool haveRange = false;
   for (int i = 0; i < count; i++) {
@@ -573,6 +603,35 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
     if (r.l < rangeMin) rangeMin = r.l;
     if (r.h > rangeMax) rangeMax = r.h;
     haveRange = true;
+
+    if (cdcOn) {
+      if (!haveEma) {
+        emaFast = emaSlow = r.c;
+        haveEma = true;
+      } else {
+        emaFast += (2.0f / 13.0f) * (r.c - emaFast);  // EMA(12) on close
+        emaSlow += (2.0f / 27.0f) * (r.c - emaSlow);  // EMA(26) on close
+      }
+      emaFastArr[i] = emaFast;
+      emaSlowArr[i] = emaSlow;
+
+      bool bull = emaFast >= emaSlow;
+      bool strong = bull ? (r.c > emaFast) : (r.c < emaFast);
+      zoneBull[i]   = bull;
+      zoneStrong[i] = strong;
+
+      bool green = bull && strong;
+      bool red = !bull && strong;
+      bool buycond = green && !prevGreen;
+      bool sellcond = red && !prevRed;
+      bool prevBullish = bullish, prevBearish = bearish;
+      if (buycond) { bullish = true; bearish = false; }
+      else if (sellcond) { bearish = true; bullish = false; }
+      sigBuy[i]  = prevBearish && buycond;
+      sigSell[i] = prevBullish && sellcond;
+      prevGreen = green;
+      prevRed = red;
+    }
   }
 
   if (!haveRange) {
@@ -609,7 +668,41 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
   g->drawFastHLine(x0, yMid, plotW, COL_GRID);
   g->drawFastHLine(x0, yMin, plotW, COL_GRID);
 
-  ChartStyle style = (ChartStyle)gSettings.styleIdx;
+  // Fast/Slow EMA line overlay + the trend-tinted fill between them
+  // (source's FastL/SlowL plots and its fill(FastL, SlowL, fillcolor)).
+  // Fast=red, Slow=blue, exactly like the source — reusing COL_BAD/COL_BLUE
+  // rather than inventing neutral shades, since the reference chart shows
+  // this reads fine even where a line crosses a same-hue zone candle. This
+  // palette has no alpha blending (fixed indexed colors, not RGB), so the
+  // source's ~10%-opacity fill is approximated as a flat dim green/red band
+  // (COL_GOOD_DIM/COL_BAD_DIM, the same shades the zone wicks already use)
+  // drawn before the candles, rather than a true translucent tint over them.
+  if (cdcOn) {
+    bool havePrevMa = false;
+    int prevFastX = 0, prevFastY = 0, prevSlowX = 0, prevSlowY = 0;
+    for (int i = 0; i < count; i++) {
+      CandleRec r;
+      if (!visibleCandle(i, count, haveBucket, currentBucket, r)) {
+        havePrevMa = false;
+        continue;
+      }
+      int x = x0 + (i * plotW) / count;
+      int nextX = x0 + ((i + 1) * plotW) / count;
+      int wickX = x + (nextX - x) / 2;
+      int fastY = priceToY(emaFastArr[i]);
+      int slowY = priceToY(emaSlowArr[i]);
+      if (havePrevMa) {
+        uint16_t fillCol = zoneBull[i] ? COL_GOOD_DIM : COL_BAD_DIM;
+        g->fillTriangle(prevFastX, prevFastY, prevSlowX, prevSlowY, wickX, fastY, fillCol);
+        g->fillTriangle(prevSlowX, prevSlowY, wickX, fastY, wickX, slowY, fillCol);
+        g->drawLine(prevFastX, prevFastY, wickX, fastY, COL_BAD);
+        g->drawLine(prevSlowX, prevSlowY, wickX, slowY, COL_BLUE);
+      }
+      prevFastX = wickX; prevFastY = fastY;
+      prevSlowX = wickX; prevSlowY = slowY;
+      havePrevMa = true;
+    }
+  }
 
   if (style == STYLE_LINE) {
     // Solid dim area under the polyline (quad per segment = two triangles),
@@ -655,7 +748,7 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
       int nextX = x0 + ((i + 1) * plotW) / count;
       int cw = nextX - x;
       int wickX = x + cw / 2;
-      bool bull = r.c >= r.o;
+      bool bull = cdcOn ? zoneBull[i] : (r.c >= r.o);
       bool forming = haveBucket && (i == count - 1);
 
       int yH = priceToY(r.h);
@@ -668,7 +761,31 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
       int bodyLen = max(yO, yC) - yTop + 1;
       int bodyW = cw >= 3 ? cw - 1 : cw;
 
-      if (style == STYLE_RG) {
+      if (cdcOn) {
+        // CDC Action Zone: Green (strong bull) / Red (strong bear) as
+        // before; the "weak" (pre-confirmation) side of each now gets its
+        // own hue instead of a same-hue dim shade — Orange for Pre-Sell
+        // (bull trend, price pulled back below Fast) reuses COL_AMBER/
+        // COL_AMBER_DIM (already an orange-ish bright/dim pair), Blue for
+        // Pre-Buy (bear trend, price already back above Fast) reuses
+        // COL_BLUE (no dim counterpart exists in this 16-color palette, so
+        // its wick is flat-same-color rather than dimmed). Overrides both
+        // STYLE_RG's and STYLE_BW's own coloring while the toggle is on.
+        uint16_t bodyCol, wickCol;
+        if (bull) {
+          bodyCol = zoneStrong[i] ? COL_GOOD : COL_AMBER;
+          wickCol = zoneStrong[i] ? COL_GOOD_DIM : COL_AMBER_DIM;
+        } else {
+          bodyCol = zoneStrong[i] ? COL_BAD : COL_BLUE;
+          wickCol = zoneStrong[i] ? COL_BAD_DIM : COL_BLUE;
+        }
+        g->drawFastVLine(wickX, yH, yL - yH + 1, wickCol);
+        if (forming && cw >= 3) {
+          g->drawRect(x, yTop, bodyW, bodyLen, bodyCol);
+        } else {
+          g->fillRect(x, yTop, bodyW, bodyLen, bodyCol);
+        }
+      } else if (style == STYLE_RG) {
         g->drawFastVLine(wickX, yH, yL - yH + 1, bull ? COL_GOOD_DIM : COL_BAD_DIM);
         if (forming && cw >= 3) {
           // The live candle is hollow — an outline says "still forming"
@@ -684,6 +801,24 @@ static void drawChart(lgfx::LovyanGFX* g, const UiState& st) {
           else g->fillRect(x, yTop, bodyW, bodyLen, COL_BW_BULL_DIM);
         } else {
           g->fillRect(x, yTop, bodyW, bodyLen, COL_TEXT);
+        }
+      }
+
+      // Confirmed sell (red, above the bar) / buy (green, below the bar) —
+      // source's plotshape(..., location.abovebar/belowbar). Clamped to the
+      // plot area so a signal on the first/last visible bar can't bleed
+      // into the row above/below the chart.
+      if (cdcOn) {
+        const int dotR = 2;
+        if (sigSell[i]) {
+          int dy = yH - dotR - 3;
+          if (dy < cY0) dy = cY0;
+          g->fillCircle(wickX, dy, dotR, COL_BAD);
+        }
+        if (sigBuy[i]) {
+          int dy = yL + dotR + 3;
+          if (dy > cY0 + cH - 1) dy = cY0 + cH - 1;
+          g->fillCircle(wickX, dy, dotR, COL_GOOD);
         }
       }
     }
@@ -820,14 +955,16 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 // ── SETTINGS: MODEL ────────────────────────────────────────
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-  "Night schedule", "Force night mode", "Night shift", "Range bar", "Price", "Date", "Clock",
-  "Price source", "Forget Wi-Fi network"
+  "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone", "Price", "Date", "Clock",
+  "Price source", "Forget Wi-Fi network", "", ""
 };
 
 // One-line explanation shown on each option-picker page. ROW_FORGET_AP has no
 // entry that's ever shown — it skips the picker and goes straight to the
 // confirmation page (see handleTap() in btc_ticker.ino), so its slot here is
-// unused filler to keep the array sized ROW_COUNT.
+// unused filler to keep the array sized ROW_COUNT. ROW_PREV_CANDLE_IV/
+// ROW_PREV_RANGE are hidden bookkeeping (never in SET_ITEMS, no picker ever
+// opens for them) — same unused-filler treatment.
 static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Backlight level. Auto follows ambient light.",
   "Rotate the screen 180 degrees.",
@@ -839,10 +976,13 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Keep night mode on, ignoring the schedule.",
   "Warmer screen colors (less blue light).",
   "Show today's low-to-high position bar.",
+  "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
   "Show the live price and 24h change.",
   "Show the date in the top status bar.",
   "Show the time in the top status bar.",
   "Where live price data comes from.",
+  "",
+  "",
   ""
 };
 
@@ -873,6 +1013,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_CANDLE_IV, nullptr},
   {ROW_RANGE, nullptr},
   {ROW_STYLE, nullptr},
+  {ROW_CDC_ZONE, nullptr},
   {ROW_SHOW_PRICE, nullptr},
   {ROW_RANGEBAR, nullptr},
   {ROW_SHOW_CLOCK, nullptr},
@@ -1014,7 +1155,8 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
     }
 
     int row = SET_ITEMS[i].row;
-    if (pressedIn(0, y, CONTENT_RIGHT, y + h)) {
+    bool locked = settingsRowLocked(row);
+    if (!locked && pressedIn(0, y, CONTENT_RIGHT, y + h)) {
       g->fillRect(0, y, CONTENT_RIGHT, h, COL_PANEL_HI);
     }
 
@@ -1022,8 +1164,10 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
     // gets the primary color. Exception: Forget Wi-Fi network is a
     // destructive action, not a value — its label carries that signal in
     // COL_BAD instead (paired with the label text itself, never color alone).
+    // Candle size / Time range go a third way while CDC Action Zone forces
+    // them (settingsRowLocked()): muted like any other non-interactive text.
     g->setTextSize(1);
-    g->setTextColor(row == ROW_FORGET_AP ? COL_BAD : COL_TEXT2);
+    g->setTextColor(row == ROW_FORGET_AP ? COL_BAD : (locked ? COL_TEXT3 : COL_TEXT2));
     g->setCursor(12, y + (SET_ROW_H - 8) / 2);
     g->print(SETTINGS_ROW_LABELS[row]);
 
@@ -1038,10 +1182,15 @@ void uiRenderSettings(lgfx::LovyanGFX* g, int scrollPx, const UiFooterStatus& fs
       const char* val = settingsValueLabel(row);
       int vw = g->textWidth(val);
       int chevX = CONTENT_RIGHT - 16;
-      g->setTextColor(COL_AMBER);
-      g->setCursor(chevX, y + (SET_ROW_H - 8) / 2);
-      g->print(">");
-      g->setTextColor(COL_TEXT);
+      if (!locked) {
+        // Amber chevron is this file's one signal for "opens something else"
+        // (see the design-system comment up top) — omitting it while locked
+        // says "not tappable" without any extra icon/text.
+        g->setTextColor(COL_AMBER);
+        g->setCursor(chevX, y + (SET_ROW_H - 8) / 2);
+        g->print(">");
+      }
+      g->setTextColor(locked ? COL_TEXT3 : COL_TEXT);
       g->setCursor(chevX - 8 - vw, y + (SET_ROW_H - 8) / 2);
       g->print(val);
     }
