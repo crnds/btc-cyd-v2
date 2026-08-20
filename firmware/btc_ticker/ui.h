@@ -37,13 +37,16 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st);
 // stats, Home button) common to every full-screen page. Called at the end
 // of uiRender() and of uiRenderClock()/uiRenderWeather()/uiRenderHome()/
 // uiRenderSettings() (list page only — the picker/confirm sub-views don't
-// draw it).
-void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs);
+// draw it). Pass showHome=false to omit the Home button: HOME itself does,
+// since a button that navigates to the page you are already on is noise.
+// handleTap() skips the same hit box on HOME, so the two stay in step.
+void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs, bool showHome = true);
 
 // Footer Home button hit box, shared between drawing (uiDrawFooter) and
 // hit-testing (btc_ticker.ino's handleTap) so they can't drift apart. Tapping
 // here jumps straight to Page::HOME — the only way out of an app now that
-// the long-press-to-home gesture is gone. Sized generously (most of the 28px
+// the long-press-to-home gesture is gone. Neither draws nor tests it on HOME
+// itself. Sized generously (most of the 28px
 // footer band, well clear of the CPU/RAM/ROM stats text to its left) since
 // resistive touch rewards a big, easy-to-land target over a tight one.
 static const int UI_FOOTER_HOME_W  = 64;
@@ -106,15 +109,17 @@ void uiRenderWifiSetup(lgfx::LovyanGFX* g, const char* apSsid);
 // already formatted by the caller.
 void uiRenderPriceConfig(lgfx::LovyanGFX* g, const char* ipStr);
 
-// Renders the full-screen boot splash shown only when there is no cached
-// candle data yet (fresh device, or right after a candle-size change wipes
-// the DB) — any reset with existing flash data paints the dashboard from
-// that cache immediately instead (see setup()'s "paint whatever's on flash"
-// comment). No touch controls; the .ino exits back to the dashboard on the
-// first successful price fetch, or after a timeout if Wi-Fi/the feed never
-// comes up. `wifiConnected` picks the status line; `elapsedMs` (millis()
-// since the splash started) drives the 3-dot loader phase.
-void uiRenderSplash(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t elapsedMs);
+// Renders the full-screen boot splash, shown on every boot that restores the
+// dashboard (see setup()). It covers the window where the chart would be
+// wrong rather than merely empty: the flash-cached candle ring is always
+// stale after a power-off, and the .ino only hands over once a price has
+// arrived AND the klines backfill has repaired the ring (or a timeout
+// fires — see maybeExitSplash()). No touch controls.
+// `wifiConnected` and `priceOk` pick which of the three boot phases the
+// status line names (associating -> first price -> chart backfill);
+// `elapsedMs` (millis() since the splash started) drives the 3-dot loader.
+void uiRenderSplash(lgfx::LovyanGFX* g, bool wifiConnected, bool priceOk,
+                    uint32_t elapsedMs);
 
 // Renders the full-screen clock page. `mode` cycles on whole-screen tap:
 //   0 = split (analog left 50% + 24h digital right 50%)

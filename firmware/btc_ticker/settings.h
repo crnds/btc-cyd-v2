@@ -15,6 +15,7 @@ enum SettingRow : uint8_t {
   ROW_RANGEBAR,
   ROW_CDC_ZONE,
   ROW_SHOW_PRICE,
+  ROW_LARGE_PRICE,
   ROW_SHOW_DATE,
   ROW_SHOW_CLOCK,
   ROW_SOURCE,      // reads/writes sources.cpp's registry, not a Settings field —
@@ -42,6 +43,7 @@ struct Settings {
   uint8_t rangeBar;     // 0 = hide the 24h range position bar, 1 = show, default 1
   uint8_t cdcZone;      // 0 = off (default), 1 = on — CDC Action Zone V3 trend coloring on candle charts
   uint8_t showPrice;    // 0 = hide the big price + 24h change, 1 = show, default 1
+  uint8_t largePrice;   // 0 = normal price hero, 1 = full-width bold digits (64px, 2x normal) with no 24h change chip, default 0
   uint8_t showDate;     // 0 = hide the status-bar date, 1 = show, default 1
   uint8_t showClock;    // 0 = hide the status-bar clock, 1 = show, default 1
   uint8_t prevCandleIvIdx;  // hidden — candleIvIdx to restore when CDC Action Zone turns off, default 0 (5m)

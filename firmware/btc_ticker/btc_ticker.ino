@@ -16,6 +16,7 @@
 // that app, and the Home button in the shared footer (ui.cpp's
 // uiDrawFooter(), UI_FOOTER_HOME_* hit box) jumps straight back to HOME —
 // the only way out of an app, by design (no in-app back/close controls).
+// HOME itself draws the footer without that button, having nowhere to go.
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -144,12 +145,17 @@ static Page currentPage = Page::HOME;
 static const Page HOME_SLOT_PAGE[UI_HOME_APP_COUNT] = {
   Page::DASHBOARD, Page::CLOCK, Page::SETTINGS, Page::WEATHER, Page::CALENDAR
 };
-// Set when setup() enters Page::SPLASH (no cached candles to paint yet);
-// millis() timestamp the loader phase and the exit timeout are measured from.
+// Set when setup() enters Page::SPLASH (any boot that restores the dashboard);
+// millis() timestamp the loader phase and the exit timeouts are measured from.
 static uint32_t splashStartMs = 0;
 // Bounded so a Wi-Fi/feed outage can't leave the splash up forever — the
 // dashboard's own CONNECTING/OFFLINE placeholders (ui.cpp) take over instead.
 static const uint32_t SPLASH_TIMEOUT_MS = 20000;
+// Shorter bail-out for the case where Wi-Fi never even associates: with no
+// link there's no backfill coming, so waiting out the full 20s only delays the
+// dashboard's own OFFLINE placeholder (and, on a board that has cached
+// candles, a perfectly readable stale chart).
+static const uint32_t SPLASH_NO_WIFI_TIMEOUT_MS = 8000;
 static int settingsScroll = 0;  // px, 0..uiSettingsMaxScroll()
 static int pickerRow = -1;      // -1 = settings list, >=0 = option picker for that row
 static int pickerScroll = 0;    // px, 0..uiPickerMaxScroll(pickerRow) — only ROW_SOURCE scrolls
@@ -249,24 +255,24 @@ return;
 }
 
 // Universal footer Home button (ui.h's UI_FOOTER_HOME_*): every page that
-// draws the shared footer jumps to Page::HOME from here, ahead of each
-// page's own tap handling below so e.g. the clock's whole-screen tap-to-
-// cycle doesn't also fire. Excludes the Settings picker/confirm sub-views,
-// which don't draw the footer and reuse that screen band for their own rows
-// /buttons — checked further down, past this block.
+// draws the button jumps to Page::HOME from here, ahead of each page's own
+// tap handling below so e.g. the clock's whole-screen tap-to-cycle doesn't
+// also fire. Excludes HOME, which passes showHome=false to uiDrawFooter()
+// and so has no button to hit — taps there fall through to the tile grid,
+// where uiHomeTileAt() finds nothing in the footer band and ignores them.
+// Also excludes the Settings picker/confirm sub-views, which don't draw the
+// footer and reuse that screen band for their own rows/buttons — checked
+// further down, past this block.
 bool onFooterPage = currentPage == Page::DASHBOARD || currentPage == Page::CLOCK ||
-                    currentPage == Page::WEATHER || currentPage == Page::HOME ||
-                    currentPage == Page::CALENDAR ||
+                    currentPage == Page::WEATHER || currentPage == Page::CALENDAR ||
                     (currentPage == Page::SETTINGS && pickerRow < 0 && confirmIdx < 0);
 if (onFooterPage && tx >= UI_FOOTER_HOME_X0 && tx < UI_FOOTER_HOME_X1 &&
     ty >= UI_FOOTER_HOME_Y0 && ty < UI_FOOTER_HOME_Y1) {
-if (currentPage != Page::HOME) {
 pickerRow = -1;
 confirmIdx = -1;
 currentPage = Page::HOME;
 saveLastPage();
 renderIfDue(true);
-}
 return;
 }
 
@@ -601,13 +607,29 @@ backfillNextMs = nowMs;
 }
 
 // ── boot splash exit (checked every loop() pass while it's showing) ──
-// Leaves Page::SPLASH the moment there's real data to show (first successful
-// price fetch), or unconditionally after SPLASH_TIMEOUT_MS so a Wi-Fi/feed
-// outage can't strand the user on the loading screen — either way the
-// dashboard itself already knows how to render "still connecting"/"offline".
+// Leaves Page::SPLASH once the dashboard would actually render correctly:
+// a price to put in the hero row AND a completed klines backfill, because the
+// flash-cached candle ring is stale on every boot and visibly re-shuffles for
+// the several seconds it takes maybeBackfill() to repair it. Waiting on
+// priceOkMs alone (what this used to do) hands over too early and puts that
+// re-shuffle right back on screen.
+//
+// Two timeouts bound the wait so a Wi-Fi/feed outage can't strand the user on
+// the loading screen — the shorter one applies when there's no association at
+// all, since then no backfill is coming and the dashboard's own
+// CONNECTING/OFFLINE placeholders are strictly more useful than more dots.
+//
+// Called after maybeBackfill() in loop(), so the pass that completes the
+// backfill is also the pass that hands over.
 static void maybeExitSplash() {
 if (currentPage != Page::SPLASH) return;
-if (priceOkMs != 0 || millis() - splashStartMs > SPLASH_TIMEOUT_MS) {
+uint32_t elapsed = millis() - splashStartMs;
+bool dataReady = priceOkMs != 0 && backfillDoneOnce;
+bool stalled = (WiFi.status() != WL_CONNECTED) ? elapsed > SPLASH_NO_WIFI_TIMEOUT_MS
+                                               : elapsed > SPLASH_TIMEOUT_MS;
+if (dataReady || stalled) {
+Serial.printf("splash: exit after %lums (%s)\n", (unsigned long)elapsed,
+dataReady ? "data ready" : "timeout");
 currentPage = Page::DASHBOARD;
 renderIfDue(true);
 }
@@ -648,7 +670,8 @@ backfillDoneOnce = false;
 backfillNextMs = millis();
 }
 // ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_NIGHT_SHIFT, ROW_RANGEBAR,
-// ROW_SHOW_PRICE, ROW_SHOW_DATE and ROW_SHOW_CLOCK need no side effect — the
+// ROW_SHOW_PRICE, ROW_LARGE_PRICE, ROW_SHOW_DATE and ROW_SHOW_CLOCK need no
+// side effect — the
 // next render reads gSettings / applies uiSetNightMode + uiSetNightShift
 // directly (and reflows chart height when price / range bar / status bar are
 // hidden).
@@ -821,7 +844,13 @@ static void renderIfDue(bool force) {
 static uint32_t lastRenderMs = 0;
 static bool renderedOnce = false;
 uint32_t now = millis();
-if (!force && renderedOnce && now - lastRenderMs < 1000) return;
+// The splash animates a 3-dot loader on a 500ms phase, so the normal 1Hz
+// cadence would sample it every other step and make the dots appear to run
+// backwards. It's a cheap frame (fillScreen + two circles + three short
+// strings) and only lives for the first few seconds of boot, so give it a
+// faster floor; every other page stays at 1Hz.
+uint32_t minGapMs = (currentPage == Page::SPLASH) ? 250 : 1000;
+if (!force && renderedOnce && now - lastRenderMs < minGapMs) return;
 lastRenderMs = now;
 renderedOnce = true;
 
@@ -854,7 +883,8 @@ if (currentPage == Page::SETTINGS) {
   snprintf(ipStr, sizeof(ipStr), "http://%s", WiFi.localIP().toString().c_str());
   uiRenderPriceConfig(g, ipStr);
 } else if (currentPage == Page::SPLASH) {
-  uiRenderSplash(g, WiFi.status() == WL_CONNECTED, millis() - splashStartMs);
+  uiRenderSplash(g, WiFi.status() == WL_CONNECTED, priceOkMs != 0,
+                 millis() - splashStartMs);
 } else if (currentPage == Page::CLOCK) {
   uiRenderClock(g, clockMode, fs);
 } else if (currentPage == Page::HOME) {
@@ -944,14 +974,20 @@ jobs[0].interval = settingsPriceIntervalMs();
 int loaded = storeInit(settingsCandleSeconds());
 Serial.printf("store: %d candles loaded from flash\n", loaded);
 
-// Fresh device (or a DB just wiped by a candle-size change): nothing useful
-// to paint from flash, so show the boot splash instead of the dashboard's
-// bare "--" price / "OFFLINE — NO CACHED DATA" placeholder while Wi-Fi
-// connects and the first price payload arrives. Skipped if the restored
-// page is HOME or the full-screen clock — neither needs price data at all;
-// launching BTC TICKER from a HOME tile goes straight to the dashboard,
-// whose own placeholders already cover the no-data case.
-if (loaded == 0 && currentPage == Page::DASHBOARD) {
+// Whatever storeInit() just loaded is stale — the ring stops advancing while
+// the board is off, and maybeBackfill() can't repair it until Wi-Fi is up AND
+// NTP has landed, which takes ~5-15s. Painting it straight away means the
+// user watches the bars shift and re-draw for that whole window (and on a
+// wiped/fresh DB there's nothing to paint but a bare "--" price and the
+// "OFFLINE — NO CACHED DATA" placeholder). So hold the boot splash until
+// maybeExitSplash() says the dashboard would render correctly.
+//
+// Skipped unless the restored page is the dashboard: HOME, the full-screen
+// clock, weather and calendar show no chart, so delaying them buys nothing.
+// Launching BTC TICKER from a HOME tile later also goes straight through —
+// by then the backfill has long since landed, and the dashboard's own
+// placeholders cover the case where it hasn't.
+if (currentPage == Page::DASHBOARD) {
   currentPage = Page::SPLASH;
   splashStartMs = millis();
 }

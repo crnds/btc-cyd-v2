@@ -1002,6 +1002,9 @@
     // splash can show before falling back to the dashboard's own
     // CONNECTING/OFFLINE placeholders.
     const SPLASH_TIMEOUT_MS = 20000;
+    // Mirrors SPLASH_NO_WIFI_TIMEOUT_MS: with no association there's no
+    // backfill coming, so bail out sooner rather than sitting on dots.
+    const SPLASH_NO_WIFI_TIMEOUT_MS = 8000;
 
     // Colors mirroring the redesigned firmware palette in ui.cpp (RGB565
     // decoded to hex). Signal colors only: green/red = market direction,
@@ -1027,7 +1030,7 @@
     const SETTINGS_ROW_LABELS = [
       "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
       "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone",
-      "Price", "Date", "Clock", "Price source", "Forget Wi-Fi network", "", ""
+      "Price", "Large Price", "Date", "Clock", "Price source", "Forget Wi-Fi network", "", ""
     ];
 
     // ROW_FORGET_AP has no picker page (skips straight to the confirm
@@ -1048,6 +1051,7 @@
       "Show today's low-to-high position bar.",
       "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
       "Show the live price and 24h change.",
+      "Bold price digits at half the screen height; shrinks the chart.",
       "Show the date in the top status bar.",
       "Show the time in the top status bar.",
       "Where live price data comes from.",
@@ -1073,9 +1077,9 @@
     const ROW_BRIGHTNESS = 0, ROW_FLIP = 1, ROW_PRICE_IV = 2, ROW_CANDLE_IV = 3,
           ROW_RANGE = 4, ROW_STYLE = 5, ROW_NIGHT = 6, ROW_NIGHT_FORCE = 7,
           ROW_NIGHT_SHIFT = 8, ROW_RANGEBAR = 9, ROW_CDC_ZONE = 10,
-          ROW_SHOW_PRICE = 11, ROW_SHOW_DATE = 12, ROW_SHOW_CLOCK = 13,
-          ROW_SOURCE = 14, ROW_FORGET_AP = 15, ROW_PREV_CANDLE_IV = 16,
-          ROW_PREV_RANGE = 17, ROW_COUNT = 18;
+          ROW_SHOW_PRICE = 11, ROW_LARGE_PRICE = 12, ROW_SHOW_DATE = 13,
+          ROW_SHOW_CLOCK = 14, ROW_SOURCE = 15, ROW_FORGET_AP = 16,
+          ROW_PREV_CANDLE_IV = 17, ROW_PREV_RANGE = 18, ROW_COUNT = 19;
 
     // Grouped settings list model (mirrors SET_ITEMS in ui.cpp). Binary rows
     // (2 options) toggle in place; wider rows open the picker. ROW_FORGET_AP
@@ -1103,6 +1107,7 @@
       { row: ROW_STYLE },
       { row: ROW_CDC_ZONE },
       { row: ROW_SHOW_PRICE },
+      { row: ROW_LARGE_PRICE },
       { row: ROW_RANGEBAR },
       { row: ROW_SHOW_CLOCK },
       { row: ROW_SHOW_DATE },
@@ -1161,6 +1166,7 @@
       { field: "rangeBar",    labels: ONOFF_LABEL },
       { field: "cdcZone",     labels: ONOFF_LABEL },
       { field: "showPrice",   labels: ONOFF_LABEL },
+      { field: "largePrice",  labels: ONOFF_LABEL },
       { field: "showDate",    labels: ONOFF_LABEL },
       { field: "showClock",   labels: ONOFF_LABEL },
       { field: null,          labels: null },  // ROW_SOURCE: see accessors below
@@ -1521,6 +1527,20 @@
     const PRICE_CHIP_Y_NO_STATUS = 13;
     const PRICE_CHIP_TXT_Y = 43;
     const PRICE_CHIP_TXT_Y_NO_STATUS = 17;
+    // Large-price variant (mirrors ui.cpp's PRICE_LG_* / CHART_Y0_LG_*): the
+    // digits are scaled uniformly to the widest scale that fits, capped at 8
+    // (64px tall), and are the whole block — this mode drops the 24h change
+    // chip, so the range bar / chart move up into the height it used.
+    const PRICE_LG_SCALE_MAX = 8;   // 6-digit price fits at 8, 7-digit at 7
+    const PRICE_LG_H         = 64;  // 8px font cell x PRICE_LG_SCALE_MAX
+    const RANGE_Y_TXT_LGPRICE = 98;
+    const RANGE_Y_TRK_LGPRICE = 102;
+    const RANGE_Y_TXT_LGPRICE_NO_STATUS = 72;
+    const RANGE_Y_TRK_LGPRICE_NO_STATUS = 76;
+    const CHART_Y0_LG_BOTH  = 118;
+    const CHART_Y0_LG_BOTH_NO_STATUS  = 92;
+    const CHART_Y0_LG_PRICE = 100;
+    const CHART_Y0_LG_PRICE_NO_STATUS = 74;
 
     // Helper for formatting large numbers with commas
     function fmtCommas(v) {
@@ -1563,6 +1583,7 @@
         this.cursorX = 0;
         this.cursorY = 0;
         this.textSize = 1;
+        this.textSizeY = 1;
         this.textColor = COL_TEXT;
         this.nightMode = false;
         this.nightShift = 0;  // NSHIFT_LABEL index: 0 = off, 1 = Mild, 2 = Strong
@@ -1836,8 +1857,14 @@
         this.fillRoundRect(cx - 9 * s, cy - 2 * s, 19 * s, 9 * s, 4 * s, COL_TEXT2);
       }
 
-      setTextSize(size) {
-        this.textSize = size;
+      setTextSize(sx, sy) {
+        // LovyanGFX scales x/y independently (setTextSize(sx, sy)). Nothing
+        // in the firmware uses non-uniform scaling today (Large Price used to,
+        // before it moved to a single scale), but the two-arg form is kept so
+        // a future firmware setTextSize(a, b) can't diverge here silently.
+        // Single-arg calls keep sy == sx.
+        this.textSize = sx;
+        this.textSizeY = (sy === undefined) ? sx : sy;
       }
 
       setTextColor(color) {
@@ -1856,7 +1883,7 @@
 
       print(text) {
         this.ctx.fillStyle = this.getColor(this.textColor);
-        let pixelSize = 8 * this.textSize;
+        let pixelSize = 8 * (this.textSizeY || this.textSize);
 
         this.ctx.font = `${pixelSize}px "Press Start 2P", monospace`;
         this.ctx.textBaseline = "top";
@@ -1866,8 +1893,10 @@
           this.ctx.save();
           this.ctx.translate(this.cursorX, this.cursorY);
           // Press Start 2P is a square 8x8 font. To map to LovyanGFX's 6x8
-          // GLCD layout, scale each character horizontally by 0.75 (6 / 8).
-          this.ctx.scale(0.75, 1.0);
+          // GLCD layout, scale each character horizontally by 0.75 (6 / 8) —
+          // further adjusted by sx/sy on the (currently unused) non-uniform
+          // scaling path, where the two axes differ.
+          this.ctx.scale(0.75 * this.textSize / (this.textSizeY || this.textSize), 1.0);
           this.ctx.fillText(text[i], 0, 0);
           this.ctx.restore();
           this.cursorX += charWidth;
@@ -1902,10 +1931,12 @@
       g.print(text);
     }
 
-    // Three-dot "loading" indicator (mirrors drawLoadingDots() in ui.cpp),
-    // one phase per second. Shared between the boot splash and the chart's
-    // "no candle data yet" state; `timeMs` is whatever the caller wants to
-    // derive the phase from.
+    // Three-dot "loading" indicator (mirrors drawLoadingDots() in ui.cpp) on a
+    // 500ms phase. Shared between the boot splash and the chart's "no candle
+    // data yet" state; `timeMs` is whatever the caller wants to derive the
+    // phase from. The firmware has to drop renderIfDue() to 250ms while the
+    // splash is up for this to read as a sweep; here tick() already redraws
+    // every 30ms, so there's nothing to mirror.
     function drawLoadingDots(g, cx, cy, timeMs) {
       const phase = Math.floor(timeMs / 500) % 3;
       const spacing = 14;
@@ -2369,6 +2400,7 @@
           rangeBar: 1,
           cdcZone: 0,
           showPrice: 1,
+          largePrice: 0,
           showDate: 1,
           showClock: 1,
           prevCandleIvIdx: 0,
@@ -2523,10 +2555,12 @@
         // Mount FS
         this.mountLittleFS();
 
-        // Fresh device (or a DB just wiped) — mirrors the firmware's
-        // `loaded == 0` splash entry in setup(). Skipped if the restored
-        // page is the full-screen clock, which needs no price data.
-        if (this.candlesLoadedCount === 0 && this.currentPage === "dashboard") {
+        // Mirrors the firmware's splash entry in setup(): whatever the ring
+        // loaded is stale until maybeBackfill() repairs it, so hold the splash
+        // rather than paint a chart that re-shuffles for the next several
+        // seconds. Skipped unless the restored page is the dashboard — no
+        // other page shows a chart, so delaying them buys nothing.
+        if (this.currentPage === "dashboard") {
           this.currentPage = "splash";
           this.splashStartMs = this.getSimMillis();
         }
@@ -2551,6 +2585,7 @@
         if (this.gSettings.nightShift === undefined) this.gSettings.nightShift = 0;
         if (this.gSettings.cdcZone === undefined) this.gSettings.cdcZone = 0;
         if (this.gSettings.showPrice === undefined) this.gSettings.showPrice = 1;
+        if (this.gSettings.largePrice === undefined) this.gSettings.largePrice = 0;
         if (this.gSettings.showDate === undefined) this.gSettings.showDate = 1;
         if (this.gSettings.showClock === undefined) this.gSettings.showClock = 1;
         if (this.gSettings.prevCandleIvIdx === undefined) this.gSettings.prevCandleIvIdx = 0;
@@ -2582,6 +2617,7 @@
           rangeBar: 1,
           cdcZone: 0,
           showPrice: 1,
+          largePrice: 0,
           showDate: 1,
           showClock: 1,
           prevCandleIvIdx: 0,
@@ -2887,24 +2923,24 @@
         }
 
         // Universal footer Home button (mirrors UI_FOOTER_HOME_* / handleTap
-        // in btc_ticker.ino): every page that draws the shared footer jumps
-        // to "home" here, ahead of each page's own tap handling below so
-        // e.g. the clock's whole-screen tap-to-cycle doesn't also fire.
-        // Excludes the Settings picker/confirm sub-views, which don't draw
-        // the footer and reuse that screen band for their own rows/buttons.
+        // in btc_ticker.ino): every page that draws the button jumps to
+        // "home" here, ahead of each page's own tap handling below so e.g.
+        // the clock's whole-screen tap-to-cycle doesn't also fire. Excludes
+        // "home", which passes showHome=false to drawFooter() and so has no
+        // button to hit — taps there fall through to the tile grid, where
+        // homeTileAt() finds nothing in the footer band and ignores them.
+        // Also excludes the Settings picker/confirm sub-views, which don't
+        // draw the footer and reuse that band for their own rows/buttons.
         const onFooterPage = this.currentPage === "dashboard" || this.currentPage === "clock" ||
-                             this.currentPage === "weather" || this.currentPage === "home" ||
-                             this.currentPage === "calendar" ||
+                             this.currentPage === "weather" || this.currentPage === "calendar" ||
                              (this.currentPage === "settings" && this.pickerRow < 0 && this.confirmIdx < 0);
         if (onFooterPage && tx >= UI_FOOTER_HOME_X0 && tx < UI_FOOTER_HOME_X1 &&
             ty >= UI_FOOTER_HOME_Y0 && ty < UI_FOOTER_HOME_Y1) {
-          if (this.currentPage !== "home") {
-            this.pickerRow = -1;
-            this.confirmIdx = -1;
-            this.currentPage = "home";
-            this.saveLastPage();
-            this.render();
-          }
+          this.pickerRow = -1;
+          this.confirmIdx = -1;
+          this.currentPage = "home";
+          this.saveLastPage();
+          this.render();
           return;
         }
 
@@ -3040,8 +3076,9 @@
         this.log("INFO", "LFS", "Mounting LittleFS filesystem... OK");
 
         // Mirrors firmware's storeInit() return value (count of valid records
-        // loaded) — reset() uses this to decide whether to show the boot
-        // splash (mirrors the .ino's `loaded == 0` check).
+        // loaded), which the .ino logs at boot. It no longer gates the boot
+        // splash — that now shows on every dashboard boot, because a non-zero
+        // count still means a stale ring (see reset()).
         this.candlesLoadedCount = 0;
 
         if (!this.isFsHealthy) {
@@ -3120,10 +3157,17 @@
         // Feed price to candles engine
         this.candlesTick(this.lastPrice);
 
-        // Boot splash exit — mirrors maybeExitSplash() in btc_ticker.ino.
+        // Boot splash exit — mirrors maybeExitSplash() in btc_ticker.ino:
+        // hand over only once the dashboard would render correctly (price in
+        // the hero row AND a completed backfill), or once a timeout fires.
         if (this.currentPage === "splash") {
           const elapsedMs = this.getSimMillis() - this.splashStartMs;
-          if (this.priceOkMs !== 0 || elapsedMs > SPLASH_TIMEOUT_MS) {
+          const dataReady = this.priceOkMs !== 0 && this.backfillDoneOnce;
+          const stalled = !this.wifiConnected
+            ? elapsedMs > SPLASH_NO_WIFI_TIMEOUT_MS
+            : elapsedMs > SPLASH_TIMEOUT_MS;
+          if (dataReady || stalled) {
+            this.log("INFO", "SYSTEM", `Boot splash exit after ${Math.round(elapsedMs)}ms (${dataReady ? "data ready" : "timeout"}).`);
             this.currentPage = "dashboard";
           }
         }
@@ -3994,7 +4038,10 @@
       // (dashboard, Clock, Weather, HOME, and the top-level Settings list) —
       // each ends its render with this. The Home button is the only way out
       // of an app now — handleTap() checks the same UI_FOOTER_HOME_* box.
-      drawFooter(g) {
+      // HOME passes showHome=false: it is already home, so the button would
+      // only be a no-op target. handleTap() drops HOME from its footer-page
+      // list to match, leaving that band inert there.
+      drawFooter(g, showHome = true) {
         g.drawFastHLine(EDGE, CONTENT_BOTTOM, CONTENT_RIGHT - EDGE, COL_GRID);
 
         const now = this.getSimMillis();
@@ -4031,13 +4078,15 @@
         g.setCursor(wifiX + 9 + 6, 222);
         g.print(`CPU ${pad2(this.cpuPct)}%  RAM ${pad2(this.ramPct)}%  ROM ${pad2(this.romPct)}%`);
 
-        const homePressed = this.pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
-                                           UI_FOOTER_HOME_X1, UI_FOOTER_HOME_Y1);
-        this.drawButtonChrome(g, UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0, UI_FOOTER_HOME_W,
-                              UI_FOOTER_HOME_H, 4, homePressed);
-        g.drawHomeIcon(Math.floor((UI_FOOTER_HOME_X0 + UI_FOOTER_HOME_X1) / 2),
-                       Math.floor((UI_FOOTER_HOME_Y0 + UI_FOOTER_HOME_Y1) / 2), 9,
-                       homePressed ? COL_AMBER : COL_TEXT2);
+        if (showHome) {
+          const homePressed = this.pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
+                                             UI_FOOTER_HOME_X1, UI_FOOTER_HOME_Y1);
+          this.drawButtonChrome(g, UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0, UI_FOOTER_HOME_W,
+                                UI_FOOTER_HOME_H, 4, homePressed);
+          g.drawHomeIcon(Math.floor((UI_FOOTER_HOME_X0 + UI_FOOTER_HOME_X1) / 2),
+                         Math.floor((UI_FOOTER_HOME_Y0 + UI_FOOTER_HOME_Y1) / 2), 9,
+                         homePressed ? COL_AMBER : COL_TEXT2);
+        }
       }
 
       renderClock() {
@@ -4118,7 +4167,7 @@
           drawCaps(g, x + Math.floor((w - capsWidth(caption)) / 2), y + h - 14, caption, COL_TEXT2);
         }
 
-        this.drawFooter(g);
+        this.drawFooter(g, false);  // no Home button on HOME — it goes nowhere
       }
 
       // ── CALENDAR — mirrors uiRenderCalendar in ui.cpp ──
@@ -4330,7 +4379,7 @@
       }
 
       // ── BOOT SPLASH — mirrors uiRenderSplash in ui.cpp ──
-      // Shown only when candlesLoadedCount was 0 at mount (see reset()); no
+      // Shown on every boot that restores the dashboard (see reset()); no
       // touch controls (handleTouchDown ignores taps on this page).
       renderSplash() {
         const g = this.gfx;
@@ -4348,7 +4397,11 @@
         const brand = "BTC TICKER";
         drawCaps(g, cx - Math.floor(capsWidth(brand) / 2), 138, brand, COL_TEXT3);
 
-        const status = this.wifiConnected ? "Fetching market data" : "Connecting to Wi-Fi";
+        // Three phases, in the order tick() actually clears them, so a slow
+        // boot reads as progress instead of a stalled screen.
+        const status = !this.wifiConnected ? "Connecting to Wi-Fi"
+                     : this.priceOkMs === 0 ? "Fetching market data"
+                     : "Loading chart history";
         drawCentered(g, 160, status, COL_TEXT2, 2);
 
         const elapsedMs = this.getSimMillis() - this.splashStartMs;
@@ -4517,15 +4570,69 @@
           // Hidden via the "Price" settings row; chart reflows into the gap.
           if (this.gSettings.showPrice) {
             const priceNoStatus = !this.gSettings.showClock && !this.gSettings.showDate;
-            const yDollar = priceNoStatus ? PRICE_DOLLAR_Y_NO_STATUS : PRICE_DOLLAR_Y;
-            const yVal = priceNoStatus ? PRICE_VAL_Y_NO_STATUS : PRICE_VAL_Y;
-            const yChip = priceNoStatus ? PRICE_CHIP_Y_NO_STATUS : PRICE_CHIP_Y;
-            const yChipTxt = priceNoStatus ? PRICE_CHIP_TXT_Y_NO_STATUS : PRICE_CHIP_TXT_Y;
 
             let valStr = "--";
             if (!isNaN(this.lastPrice)) {
               valStr = fmtCommas(this.lastPrice + 0.5);
             }
+
+            if (this.gSettings.largePrice) {
+              // Large Price row (mirrors ui.cpp's large branch): one scale for
+              // both axes so the digits keep the GLCD font's 6:8 aspect, capped
+              // at 8 (64px). Bold faked by printing twice with a small x
+              // offset. No change chip in this mode — the height goes to the
+              // chart instead, and the footer's Wi-Fi glyph and feed pulse
+              // already carry the state the chip's empty state reported.
+              const top = priceNoStatus ? CONTENT_TOP_NO_STATUS : CONTENT_TOP;
+
+              g.setTextSize(2);
+              const wDollarLg = g.textWidth("$");
+              const vx = EDGE + wDollarLg + 2;
+
+              let s = Math.floor((CONTENT_RIGHT - vx) / (6 * valStr.length));
+              if (s > PRICE_LG_SCALE_MAX) s = PRICE_LG_SCALE_MAX;
+              if (s < 1) s = 1;
+
+              // Anything that doesn't reach the cap ("--", or a 7-digit price
+              // that only reaches scale 7) centers inside the fixed 64px band,
+              // so the rows below never move when the price gains a digit.
+              const digitsH = 8 * s;
+              const digitsY = top + Math.floor((PRICE_LG_H - digitsH) / 2);
+
+              g.setTextColor(isNaN(this.lastPrice) ? COL_TEXT3 : COL_TEXT2);
+              g.setCursor(EDGE, digitsY + digitsH - 16);
+              g.print("$");
+
+              g.setTextSize(s);
+              g.setTextColor(isNaN(this.lastPrice) ? COL_TEXT3 : COL_TEXT);
+              g.setCursor(vx, digitsY);
+              g.print(valStr);
+              const boldOff = s > 2 ? 2 : 1;  // 1px would vanish at large scales
+              g.setCursor(vx + boldOff, digitsY);
+              g.print(valStr);
+            } else {
+            // Change chip (or a neutral state chip before the first payload).
+            // Normal hero only — Large Price returned above without one.
+            let chipText, chipFill, chipTextCol;
+            if (!isNaN(this.changePct)) {
+              // Whole percent only (mirrors ui.cpp): sign taken from the
+              // rounded value so a -0.4% day reads "0%", not "-0%". Math.round
+              // breaks ties toward +Inf while lroundf breaks them away from
+              // zero, so round the magnitude to keep -0.5% matching.
+              const chg = Math.sign(this.changePct) * Math.round(Math.abs(this.changePct));
+              chipText = chg === 0 ? "0%" : `${chg > 0 ? "+" : ""}${chg}%`;
+              chipFill = this.changePct >= 0 ? COL_GOOD : COL_BAD;
+              chipTextCol = COL_BG;
+            } else {
+              chipText = this.wifiConnected ? "CONNECTING" : "OFFLINE";
+              chipFill = COL_PANEL;
+              chipTextCol = this.wifiConnected ? COL_TEXT2 : COL_BAD;
+            }
+
+            const yDollar = priceNoStatus ? PRICE_DOLLAR_Y_NO_STATUS : PRICE_DOLLAR_Y;
+            const yVal = priceNoStatus ? PRICE_VAL_Y_NO_STATUS : PRICE_VAL_Y;
+            const yChip = priceNoStatus ? PRICE_CHIP_Y_NO_STATUS : PRICE_CHIP_Y;
+            const yChipTxt = priceNoStatus ? PRICE_CHIP_TXT_Y_NO_STATUS : PRICE_CHIP_TXT_Y;
 
             g.setTextSize(2);
             const wDollar = g.textWidth("$");
@@ -4542,17 +4649,6 @@
             g.setCursor(EDGE + wDollar + 2, yVal);
             g.print(valStr);
 
-            let chipText, chipFill, chipTextCol;
-            if (!isNaN(this.changePct)) {
-              const sign = this.changePct >= 0 ? "+" : "";
-              chipText = `${sign}${this.changePct.toFixed(2)}%`;
-              chipFill = this.changePct >= 0 ? COL_GOOD : COL_BAD;
-              chipTextCol = COL_BG;
-            } else {
-              chipText = this.wifiConnected ? "CONNECTING" : "OFFLINE";
-              chipFill = COL_PANEL;
-              chipTextCol = this.wifiConnected ? COL_TEXT2 : COL_BAD;
-            }
             g.setTextSize(2);
             const chipTextW = g.textWidth(chipText);
             const chipW = chipTextW + 16;
@@ -4562,6 +4658,7 @@
             g.setTextColor(chipTextCol);
             g.setCursor(chipX + 8, yChipTxt);
             g.print(chipText);
+            }
           }
 
           // 3. 24h range bar: full-width low ────●──── high track
@@ -4573,10 +4670,15 @@
             const wLow = g.textWidth(lowStr);
             const wHigh = g.textWidth(highStr);
             const hasStatus = this.gSettings.showClock || this.gSettings.showDate;
-            const Y_TXT = this.gSettings.showPrice
+            const lgPrice = this.gSettings.showPrice && this.gSettings.largePrice;
+            const Y_TXT = lgPrice
+              ? (hasStatus ? RANGE_Y_TXT_LGPRICE : RANGE_Y_TXT_LGPRICE_NO_STATUS)
+              : this.gSettings.showPrice
               ? (hasStatus ? RANGE_Y_TXT_PRICE : RANGE_Y_TXT_PRICE_NO_STATUS)
               : (hasStatus ? RANGE_Y_TXT_TOP : RANGE_Y_TXT_TOP_NO_STATUS);
-            const Y_TRK = this.gSettings.showPrice
+            const Y_TRK = lgPrice
+              ? (hasStatus ? RANGE_Y_TRK_LGPRICE : RANGE_Y_TRK_LGPRICE_NO_STATUS)
+              : this.gSettings.showPrice
               ? (hasStatus ? RANGE_Y_TRK_PRICE : RANGE_Y_TRK_PRICE_NO_STATUS)
               : (hasStatus ? RANGE_Y_TRK_TOP : RANGE_Y_TRK_TOP_NO_STATUS);
             const xL = EDGE + wLow + 8;
@@ -4601,8 +4703,13 @@
           // Stretch upward into price / range-bar strips when those rows are off,
           // and into the status bar itself once clock + date are both hidden too.
           const chartHasStatus = this.gSettings.showClock || this.gSettings.showDate;
+          const chartLgPrice = this.gSettings.showPrice && this.gSettings.largePrice;
           let CHART_Y0;
-          if (this.gSettings.showPrice && this.gSettings.rangeBar) {
+          if (chartLgPrice && this.gSettings.rangeBar) {
+            CHART_Y0 = chartHasStatus ? CHART_Y0_LG_BOTH : CHART_Y0_LG_BOTH_NO_STATUS;
+          } else if (chartLgPrice) {
+            CHART_Y0 = chartHasStatus ? CHART_Y0_LG_PRICE : CHART_Y0_LG_PRICE_NO_STATUS;
+          } else if (this.gSettings.showPrice && this.gSettings.rangeBar) {
             CHART_Y0 = chartHasStatus ? CHART_Y0_BOTH : CHART_Y0_BOTH_NO_STATUS;
           } else if (this.gSettings.showPrice) {
             CHART_Y0 = chartHasStatus ? CHART_Y0_PRICE : CHART_Y0_PRICE_NO_STATUS;

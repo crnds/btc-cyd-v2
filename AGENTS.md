@@ -309,8 +309,10 @@ There is **no automated test suite**. Verification is:
 1. `make build` — must compile cleanly; watch flash usage vs the 3MB
    `huge_app` slot.
 2. `make flash && make monitor` — expected serial output: FS mount, ring
-   load count, WiFi IP, NTP sync, `backfill: N candles`, 1Hz price lines,
-   candle closes at bucket boundaries, heap log every 60s.
+   load count, WiFi IP, NTP sync, `backfill: N candles`, `splash: exit after
+   Nms (data ready)` when the boot splash hands over to the dashboard (a
+   `(timeout)` reason there means the price or backfill never landed), 1Hz
+   price lines, candle closes at bucket boundaries, heap log every 60s.
 3. `simulator.html` in a browser — iterate on UI/settings changes without
    hardware; use its diagnostics panel to exercise corruption/wipe/offline
    paths.

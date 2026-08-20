@@ -84,7 +84,8 @@ and no way to "go back" from anywhere.
   restorable "home base." Apps are entered by tapping a tile; the *only* way
   to leave an app is the **Home button in the shared footer** (right side,
   next to the feed pulse/wifi/device-stats readout on the left) — a tap
-  jumps straight to HOME. This replaces every prior exit affordance,
+  jumps straight to HOME. HOME itself omits the button, keeping the rest of
+  the footer. This replaces every prior exit affordance,
   including an earlier long-press-anywhere gesture that shipped for one
   iteration and was dropped for a visible, discoverable control: the
   dashboard gear, the status-bar clock tap, the clock's "X," and the
@@ -130,7 +131,11 @@ apart. The footer Home button's hit box (`UI_FOOTER_HOME_*` in `ui.h`) is
 the same single source of truth shared between drawing (`uiDrawFooter()`)
 and hit-testing (`handleTap()`), checked ahead of every page's own tap
 handling so e.g. the clock's whole-screen tap-to-cycle doesn't also fire
-when the tap actually lands on the Home button. A settings-list scroll-drag
+when the tap actually lands on the Home button. HOME is the one page that
+draws the footer without the button (`uiDrawFooter(g, fs, false)`) and is
+correspondingly absent from `handleTap()`'s footer-page list — a control
+whose only action is "go to the page you are on" is noise, so both the
+glyph and the hit box disappear together. A settings-list scroll-drag
 is explicitly exempted (only a tap, not a drag, dispatches), so scrolling
 can't accidentally bounce you home.
 

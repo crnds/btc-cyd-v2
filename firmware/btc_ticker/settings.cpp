@@ -2,7 +2,7 @@
 #include "candles.h"
 #include "sources.h"
 
-Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1};
+Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1};
 
 // 1% is first in order (1%, 5%, 25%, 50%, 75%, 100%, Auto).
 // getAutoBrightnessVal() maps to indices 1-5 as its 5 LDR levels,
@@ -56,6 +56,7 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {&Settings::rangeBar,    ONOFF_LABEL,     2,               "s.rbar", 1},
   {&Settings::cdcZone,     ONOFF_LABEL,     2,               "s.cdcz", 0},
   {&Settings::showPrice,   ONOFF_LABEL,     2,               "s.spri", 1},
+  {&Settings::largePrice,  ONOFF_LABEL,     2,               "s.lpri", 0},
   {&Settings::showDate,    ONOFF_LABEL,     2,               "s.sdat", 1},
   {&Settings::showClock,   ONOFF_LABEL,     2,               "s.sclk", 1},
   {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_SOURCE: see accessors below

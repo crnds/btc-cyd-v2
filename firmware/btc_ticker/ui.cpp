@@ -217,6 +217,24 @@ static const int PRICE_CHIP_Y_NO_STATUS = 13;
 static const int PRICE_CHIP_TXT_Y = 43;
 static const int PRICE_CHIP_TXT_Y_NO_STATUS = 17;
 
+// Large-price variant (the "Large Price" settings row): the digits are scaled
+// uniformly — never stretched — to the widest scale that fits the content
+// width, capped at 8 (8px font cell x 8 = 64px, exactly 2x the normal size-4
+// hero). The digits are the whole block: this mode drops the 24h change chip
+// so the chart gets the height back. Everything below slides up accordingly —
+// the range bar sits under the digits and the chart takes the rest (AXIS_Y
+// stays fixed). Same uniform 26px no-status shift as above.
+static const int PRICE_LG_SCALE_MAX = 8;   // 6-digit price fits at 8, 7-digit at 7
+static const int PRICE_LG_H         = 64;  // 8px font cell x PRICE_LG_SCALE_MAX
+static const int RANGE_Y_TXT_LGPRICE = 98;
+static const int RANGE_Y_TRK_LGPRICE = 102;
+static const int RANGE_Y_TXT_LGPRICE_NO_STATUS = 72;
+static const int RANGE_Y_TRK_LGPRICE_NO_STATUS = 76;
+static const int CHART_Y0_LG_BOTH  = 118;  // large price + range bar
+static const int CHART_Y0_LG_BOTH_NO_STATUS  = 92;
+static const int CHART_Y0_LG_PRICE = 100;  // large price only
+static const int CHART_Y0_LG_PRICE_NO_STATUS = 74;
+
 // Layout depends on the Price / Range bar toggles only (not data
 // availability) so the chart doesn't jump when the first payload arrives.
 // When neither claims the space, the chart also reclaims the status bar
@@ -229,6 +247,11 @@ static bool statusReclaimed() { return !gSettings.showClock && !gSettings.showDa
 
 static int chartY0() {
   bool noStatus = statusReclaimed();
+  bool lg = gSettings.showPrice && gSettings.largePrice;
+  if (lg && gSettings.rangeBar) {
+    return noStatus ? CHART_Y0_LG_BOTH_NO_STATUS : CHART_Y0_LG_BOTH;
+  }
+  if (lg) return noStatus ? CHART_Y0_LG_PRICE_NO_STATUS : CHART_Y0_LG_PRICE;
   if (gSettings.showPrice && gSettings.rangeBar) {
     return noStatus ? CHART_Y0_BOTH_NO_STATUS : CHART_Y0_BOTH;
   }
@@ -240,11 +263,15 @@ static int chartH() { return AXIS_Y - chartY0(); }
 
 static int rangeBarTxtY() {
   bool noStatus = statusReclaimed();
+  if (gSettings.showPrice && gSettings.largePrice)
+    return noStatus ? RANGE_Y_TXT_LGPRICE_NO_STATUS : RANGE_Y_TXT_LGPRICE;
   if (gSettings.showPrice) return noStatus ? RANGE_Y_TXT_PRICE_NO_STATUS : RANGE_Y_TXT_PRICE;
   return noStatus ? RANGE_Y_TXT_TOP_NO_STATUS : RANGE_Y_TXT_TOP;
 }
 static int rangeBarTrkY() {
   bool noStatus = statusReclaimed();
+  if (gSettings.showPrice && gSettings.largePrice)
+    return noStatus ? RANGE_Y_TRK_LGPRICE_NO_STATUS : RANGE_Y_TRK_LGPRICE;
   if (gSettings.showPrice) return noStatus ? RANGE_Y_TRK_PRICE_NO_STATUS : RANGE_Y_TRK_PRICE;
   return noStatus ? RANGE_Y_TRK_TOP_NO_STATUS : RANGE_Y_TRK_TOP;
 }
@@ -335,12 +362,15 @@ static void drawCentered(lgfx::LovyanGFX* g, int y, const char* text, uint16_t c
   g->print(text);
 }
 
-// Three-dot "loading" indicator, one phase per second — matches the 1Hz
-// renderIfDue cadence (a faster phase would just judder since nothing forces
-// extra renders while this is on screen). Shared between the boot splash and
-// the chart's "no candle data yet" state; `timeMs` is whatever the caller
-// wants to derive the phase from (elapsed-since-start for the splash, plain
-// millis() for the chart, where there's no fixed start to measure from).
+// Three-dot "loading" indicator on a 500ms phase. Shared between the boot
+// splash and the chart's "no candle data yet" state; `timeMs` is whatever the
+// caller wants to derive the phase from (elapsed-since-start for the splash,
+// plain millis() for the chart, where there's no fixed start to measure
+// from). renderIfDue() drops to a 250ms cadence while the splash is up
+// specifically so this reads as a left-to-right sweep there — at the normal
+// 1Hz it would advance two steps per frame and appear to run backwards. The
+// chart's empty state still samples at 1Hz and just blinks; it's a transient
+// corner of one page rather than the whole boot experience.
 static void drawLoadingDots(lgfx::LovyanGFX* g, int cx, int cy, uint32_t timeMs) {
   int phase = (int)((timeMs / 500) % 3);
   const int spacing = 14;
@@ -462,6 +492,8 @@ static void drawStatusBar(lgfx::LovyanGFX* g, const UiState& st) {
 // ── PRICE HERO (y 30..66, or 4..40 with the status bar reclaimed) ──
 // Left-aligned (reading gravity). The 24h change is a filled directional
 // chip — the one element besides the price meant to read at arm's length.
+// The "Large Price" settings row swaps this for the bold variant below —
+// full-width 64px digits, no change chip — which frees height for the chart.
 static void drawPriceRow(lgfx::LovyanGFX* g, const UiState& st) {
   bool noStatus = statusReclaimed();
   int yDollar = noStatus ? PRICE_DOLLAR_Y_NO_STATUS : PRICE_DOLLAR_Y;
@@ -471,6 +503,67 @@ static void drawPriceRow(lgfx::LovyanGFX* g, const UiState& st) {
 
   String valStr = "--";
   if (!isnan(st.price)) valStr = fmtCommas((long)(st.price + 0.5f));
+
+  if (gSettings.largePrice) {
+    // Large Price row: one scale for both axes so the digits keep the GLCD
+    // font's 6:8 aspect. (An earlier version pinned the height scale at 15
+    // and fitted only the width, which stretched the glyphs 2.5x.) A
+    // proportional 6-char price caps out at scale 8, and at that size the
+    // change chip has nowhere to go that doesn't cost the chart height — so
+    // this mode simply omits it. Nothing is lost: the footer's Wi-Fi glyph
+    // and feed pulse already carry the connected/stale state the chip's empty
+    // state used to report. Bold is faked by printing twice with a small x
+    // offset — the built-in font has no bold weight.
+    const int top = noStatus ? CONTENT_TOP_NO_STATUS : CONTENT_TOP;
+
+    g->setTextSize(2);
+    int wDollar = g->textWidth("$");
+    int vx = EDGE + wDollar + 2;
+
+    int s = (CONTENT_RIGHT - vx) / (6 * (int)valStr.length());
+    if (s > PRICE_LG_SCALE_MAX) s = PRICE_LG_SCALE_MAX;
+    if (s < 1) s = 1;
+
+    // Anything that doesn't reach the cap ("--", or a 7-digit price that only
+    // reaches scale 7) centers inside the fixed 64px band, so the rows below
+    // never move when the price gains or loses a digit.
+    int digitsH = 8 * s;
+    int digitsY = top + (PRICE_LG_H - digitsH) / 2;
+
+    // "$" stays small, bottom-aligned with the digits.
+    g->setTextColor(isnan(st.price) ? COL_TEXT3 : COL_TEXT2);
+    g->setCursor(EDGE, digitsY + digitsH - 16);
+    g->print("$");
+
+    g->setTextSize(s);
+    g->setTextColor(isnan(st.price) ? COL_TEXT3 : COL_TEXT);
+    g->setCursor(vx, digitsY);
+    g->print(valStr);
+    int boldOff = s > 2 ? 2 : 1;  // 1px would vanish at large scales
+    g->setCursor(vx + boldOff, digitsY);
+    g->print(valStr);
+    return;
+  }
+
+  // Change chip (or a neutral state chip before the first payload). Normal
+  // hero only — Large Price returned above without one.
+  char chipBuf[16];
+  uint16_t chipFill, chipText;
+  if (!isnan(st.changePct)) {
+    // Whole percent only. Sign comes from the rounded value, not the raw one,
+    // so a -0.4% day reads "0%" instead of a nonsensical "-0%". The chip's
+    // width is derived from textWidth() below, so it just shrinks to fit.
+    long chg = lroundf(st.changePct);
+    if (chg == 0) snprintf(chipBuf, sizeof(chipBuf), "0%%");
+    else          snprintf(chipBuf, sizeof(chipBuf), "%+ld%%", chg);
+    chipFill = st.changePct >= 0 ? COL_GOOD : COL_BAD;
+    chipText = COL_BG;
+  } else {
+    // Empty state: say what the device is doing instead of showing "--".
+    snprintf(chipBuf, sizeof(chipBuf), "%s", st.wifiConnected ? "CONNECTING" : "OFFLINE");
+    chipFill = COL_PANEL;
+    chipText = st.wifiConnected ? COL_TEXT2 : COL_BAD;
+  }
 
   g->setTextSize(2);
   int wDollar = g->textWidth("$");
@@ -488,19 +581,6 @@ static void drawPriceRow(lgfx::LovyanGFX* g, const UiState& st) {
   g->setCursor(EDGE + wDollar + 2, yVal);
   g->print(valStr);
 
-  // Change chip (or a neutral state chip before the first payload).
-  char chipBuf[16];
-  uint16_t chipFill, chipText;
-  if (!isnan(st.changePct)) {
-    snprintf(chipBuf, sizeof(chipBuf), "%+.2f%%", st.changePct);
-    chipFill = st.changePct >= 0 ? COL_GOOD : COL_BAD;
-    chipText = COL_BG;
-  } else {
-    // Empty state: say what the device is doing instead of showing "--".
-    snprintf(chipBuf, sizeof(chipBuf), "%s", st.wifiConnected ? "CONNECTING" : "OFFLINE");
-    chipFill = COL_PANEL;
-    chipText = st.wifiConnected ? COL_TEXT2 : COL_BAD;
-  }
   g->setTextSize(2);
   int chipTextW = g->textWidth(chipBuf);
   int chipW = chipTextW + 16;
@@ -916,7 +996,10 @@ void uiDrawFeedPulse(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t priceOkMs)
 // Weather, HOME, and the top-level Settings list) — each ends its render
 // with this call. The Home button (UI_FOOTER_HOME_* in ui.h) is the only way
 // out of an app now — btc_ticker.ino's handleTap() checks the same hit box.
-void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs) {
+// HOME passes showHome=false: it is already home, so the button would only
+// be a no-op target. handleTap() drops HOME from its footer-page list to
+// match, leaving that band inert there.
+void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs, bool showHome) {
   g->drawFastHLine(EDGE, CONTENT_BOTTOM, CONTENT_RIGHT - EDGE, COL_GRID);
 
   uiDrawFeedPulse(g, fs.wifiConnected, fs.priceOkMs);
@@ -933,13 +1016,15 @@ void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs) {
   g->setCursor(wifiX + 9 + 6, 222);
   g->print(stats);
 
-  bool homePressed = pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
-                               UI_FOOTER_HOME_X1, UI_FOOTER_HOME_Y1);
-  drawButtonChrome(g, UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0, UI_FOOTER_HOME_W,
-                   UI_FOOTER_HOME_H, 4, homePressed);
-  drawHomeIcon(g, (UI_FOOTER_HOME_X0 + UI_FOOTER_HOME_X1) / 2,
-               (UI_FOOTER_HOME_Y0 + UI_FOOTER_HOME_Y1) / 2, 9,
-               homePressed ? COL_AMBER : COL_TEXT2);
+  if (showHome) {
+    bool homePressed = pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
+                                 UI_FOOTER_HOME_X1, UI_FOOTER_HOME_Y1);
+    drawButtonChrome(g, UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0, UI_FOOTER_HOME_W,
+                     UI_FOOTER_HOME_H, 4, homePressed);
+    drawHomeIcon(g, (UI_FOOTER_HOME_X0 + UI_FOOTER_HOME_X1) / 2,
+                 (UI_FOOTER_HOME_Y0 + UI_FOOTER_HOME_Y1) / 2, 9,
+                 homePressed ? COL_AMBER : COL_TEXT2);
+  }
 }
 
 void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
@@ -955,7 +1040,7 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 // ── SETTINGS: MODEL ────────────────────────────────────────
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-  "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone", "Price", "Date", "Clock",
+  "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone", "Price", "Large Price", "Date", "Clock",
   "Price source", "Forget Wi-Fi network", "", ""
 };
 
@@ -978,6 +1063,7 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Show today's low-to-high position bar.",
   "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
   "Show the live price and 24h change.",
+  "Bold price digits at half the screen height; shrinks the chart.",
   "Show the date in the top status bar.",
   "Show the time in the top status bar.",
   "Where live price data comes from.",
@@ -1015,6 +1101,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_STYLE, nullptr},
   {ROW_CDC_ZONE, nullptr},
   {ROW_SHOW_PRICE, nullptr},
+  {ROW_LARGE_PRICE, nullptr},
   {ROW_RANGEBAR, nullptr},
   {ROW_SHOW_CLOCK, nullptr},
   {ROW_SHOW_DATE, nullptr},
@@ -1352,7 +1439,8 @@ void uiRenderConfirm(lgfx::LovyanGFX* g, int row, int idx) {
 // confirm/Wi-Fi-setup full-screen pages (drawCentered/drawCaps, COL_AMBER
 // accent) so it reads as part of the same design system, not a bolted-on
 // screen.
-void uiRenderSplash(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t elapsedMs) {
+void uiRenderSplash(lgfx::LovyanGFX* g, bool wifiConnected, bool priceOk,
+                    uint32_t elapsedMs) {
   g->fillScreen(COL_BG);
 
   const int cx = SCREEN_W / 2;
@@ -1367,7 +1455,12 @@ void uiRenderSplash(lgfx::LovyanGFX* g, bool wifiConnected, uint32_t elapsedMs) 
   const char* brand = "BTC TICKER";
   drawCaps(g, cx - capsWidth(brand) / 2, 138, brand, COL_TEXT3);
 
-  const char* status = wifiConnected ? "Fetching market data" : "Connecting to Wi-Fi";
+  // Three phases, in the order the .ino actually clears them, so a slow boot
+  // reads as progress instead of a stalled screen. The longest string is 21
+  // chars at size 2 (252px) — still inside SCREEN_W.
+  const char* status = !wifiConnected ? "Connecting to Wi-Fi"
+                       : !priceOk     ? "Fetching market data"
+                                      : "Loading chart history";
   drawCentered(g, 160, status, COL_TEXT2, 2);
 
   drawLoadingDots(g, cx, 196, elapsedMs);
@@ -2082,7 +2175,7 @@ void uiRenderHome(lgfx::LovyanGFX* g, const UiFooterStatus& fs) {
     drawCaps(g, x + (w - capsWidth(caption)) / 2, y + h - 14, caption, COL_TEXT2);
   }
 
-  uiDrawFooter(g, fs);
+  uiDrawFooter(g, fs, false);  // no Home button on HOME — it goes nowhere
 }
 
 // Touch feedback border, overlaid on top of the fully rendered page for one
