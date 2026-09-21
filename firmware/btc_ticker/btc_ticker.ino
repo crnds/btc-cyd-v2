@@ -118,6 +118,8 @@ if (g == &frame) frame.pushSprite(0, 0);
 static const char* TZ_INFO = "ICT-7";       // POSIX TZ: Asia/Bangkok, UTC+7
 static const char* NTP_SERVER = "pool.ntp.org";
 static const int DAILY_RESTART_HOUR = 4;
+// Set true once jobNtp() has applied TZ_INFO this boot — see nightModeActive().
+static bool gTzReady = false;
 
 static const uint32_t TOUCH_DEBOUNCE_MS = 350;
 
@@ -491,6 +493,7 @@ return true;
 
 static bool jobNtp() {
 configTzTime(TZ_INFO, NTP_SERVER);
+gTzReady = true;  // see nightModeActive(): gates trusting getLocalTime()
 return true;
 }
 
@@ -748,13 +751,35 @@ return total ? (uint8_t)(((total - ESP.getFreeHeap()) * 100UL) / total) : 0;
 // ── render (1Hz, or forced on touch edges/taps/scrolls) ────
 // Night mode: forced on by "Night mode active", else red-only UI between
 // 23:00 and 08:00 local when "Night schedule" is enabled.
-// Pre-NTP (no valid clock) keeps normal colors.
+// Pre-NTP (no valid clock — e.g. the first ~5-15s after any reboot, including
+// the nightly DAILY_RESTART_HOUR restart and Wi-Fi-outage recovery restarts,
+// both of which can land inside the night window) holds the last
+// clock-confirmed state instead of guessing "normal colors": guessing wrong
+// there used to flash the dashboard to full brightness/normal colors for
+// that whole gap before flipping back to red once NTP landed.
+static bool gLastKnownNight = false;  // loaded from "s.lnt" in setup()
+// This chip's RTC survives esp_restart() (daily restart / Wi-Fi-outage
+// recovery), so getLocalTime() can already return a "valid" epoch (tm_year
+// > 116) on the very first render after such a reboot — before jobNtp() has
+// had a chance to run (it's gated behind Wi-Fi reconnecting, which measured
+// ~10s on this board). Until jobNtp() actually applies TZ_INFO this boot,
+// that epoch gets read back with whatever the default zone is (UTC), not
+// ICT — so trusting getLocalTime()'s success alone isn't enough; gTzReady
+// (set by jobNtp(), see above) gates whether its result can be trusted at
+// all. NB: configTzTime() itself can't just be moved earlier into setup() to
+// dodge this — calling it before Wi-Fi/the TCPIP task is up crashes with
+// lwIP's "Required to lock TCPIP core functionality!" assert.
 static bool nightModeActive() {
 if (gSettings.nightForce) return true;
 if (!gSettings.nightEn) return false;
 struct tm t;
-if (!getLocalTime(&t, 0)) return false;
-return t.tm_hour >= 23 || t.tm_hour < 8;
+if (!gTzReady || !getLocalTime(&t, 0)) return gLastKnownNight;
+bool night = t.tm_hour >= 23 || t.tm_hour < 8;
+if (night != gLastKnownNight) {
+gLastKnownNight = night;
+prefs.putBool("s.lnt", night);
+}
+return night;
 }
 
 // Auto-brightness from the on-board LDR (CYD_LDR / GPIO34).
@@ -948,6 +973,11 @@ prefs.begin("ticker", false);
 prefs.remove("briIdx");  // legacy key, superseded by settings.h's "s.bri"
 settingsLoad(prefs);
 sourcesLoad(prefs);
+
+// Fallback for nightModeActive() during the pre-NTP gap after this boot —
+// see its definition above. A fresh device (no "s.lnt" key yet) defaults to
+// non-night, same as before this existed.
+gLastKnownNight = prefs.getBool("s.lnt", false);
 
 // Restore the page the user was actually looking at (HOME, dashboard, or
 // one of the full-screen clock faces) so a reset/power-cycle doesn't bounce
