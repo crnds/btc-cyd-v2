@@ -15,7 +15,7 @@ cp firmware/btc_ticker/config.example.h firmware/btc_ticker/config.h  # one-time
 make build     # arduino-cli compile
 make flash     # compile + upload to /dev/cu.usbserial-110
 make monitor   # serial monitor @ 115200
-make clean     # rm -rf firmware/btc_ticker/build
+make clean     # drop arduino-cli's build cache for this sketch
 ```
 
 No automated test suite — verification is `make build` + on-device/simulator checks (see

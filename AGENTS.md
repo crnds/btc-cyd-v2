@@ -81,11 +81,18 @@ cp firmware/btc_ticker/config.example.h firmware/btc_ticker/config.h
 make build     # arduino-cli compile
 make flash     # compile + upload to /dev/cu.usbserial-110
 make monitor   # serial monitor @ 115200
-make clean     # rm -rf firmware/btc_ticker/build
+make clean     # remove arduino-cli's build cache for this sketch
 ```
 
 All Make targets wrap `arduino-cli`; the FQBN, port, and baud live at the top
 of the `Makefile`.
+
+`arduino-cli` does not build inside the sketch directory — it caches per sketch
+path under `~/Library/Caches/arduino/sketches/<HASH>` and reuses the generated
+`.ino.cpp` there while the sketch is unchanged, so a build that failed during
+prototype generation keeps failing identically until that directory is cleared.
+`make clean` asks `arduino-cli` for its `build.path` and removes exactly that,
+rather than assuming a location.
 
 ## Repository layout
 
