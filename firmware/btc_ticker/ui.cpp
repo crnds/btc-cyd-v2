@@ -1040,7 +1040,7 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 // ── SETTINGS: MODEL ────────────────────────────────────────
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-  "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone", "Price", "Large Price", "Date", "Clock",
+  "Night schedule", "Force night mode", "Night shift", "Night brightness", "Range bar", "CDC Action Zone", "Price", "Large Price", "Date", "Clock",
   "Price source", "Forget Wi-Fi network", "", ""
 };
 
@@ -1060,6 +1060,7 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Dim red-only screen from 23:00 to 08:00.",
   "Keep night mode on, ignoring the schedule.",
   "Warmer screen colors (less blue light).",
+  "Backlight level while night mode is active.",
   "Show today's low-to-high position bar.",
   "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
   "Show the live price and 24h change.",
@@ -1092,6 +1093,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_NIGHT, nullptr},
   {ROW_NIGHT_FORCE, nullptr},
   {ROW_NIGHT_SHIFT, nullptr},
+  {ROW_NIGHT_BRI, nullptr},
   {ROW_FORGET_AP, nullptr},
   {0xFF, "BTC TICKER"},
   {ROW_SOURCE, nullptr},

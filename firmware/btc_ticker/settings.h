@@ -12,6 +12,7 @@ enum SettingRow : uint8_t {
   ROW_NIGHT,
   ROW_NIGHT_FORCE,
   ROW_NIGHT_SHIFT,
+  ROW_NIGHT_BRI,
   ROW_RANGEBAR,
   ROW_CDC_ZONE,
   ROW_SHOW_PRICE,
@@ -40,6 +41,7 @@ struct Settings {
   uint8_t nightEn;      // 0 = off, 1 = red-only UI 23:00-08:00, default 1 (on)
   uint8_t nightForce;   // 0 = schedule only, 1 = force night mode on, default 0
   uint8_t nightShift;   // index into NSHIFT_LABEL (blue-light reduction), default 0 (Off)
+  uint8_t nightBriIdx;  // index into NIGHT_BRI_VAL/NIGHT_BRI_LABEL — backlight while night mode is active, default 1 (10%)
   uint8_t rangeBar;     // 0 = hide the 24h range position bar, 1 = show, default 1
   uint8_t cdcZone;      // 0 = off (default), 1 = on — CDC Action Zone V3 trend coloring on candle charts
   uint8_t showPrice;    // 0 = hide the big price + 24h change, 1 = show, default 1
@@ -72,6 +74,10 @@ extern const char* const STYLE_LABEL[STYLE_COUNT];
 
 static const int NSHIFT_COUNT = 3;
 extern const char* const NSHIFT_LABEL[NSHIFT_COUNT];
+
+static const int NIGHT_BRI_COUNT = 4;
+extern const uint8_t NIGHT_BRI_VAL[NIGHT_BRI_COUNT];
+extern const char* const NIGHT_BRI_LABEL[NIGHT_BRI_COUNT];
 
 inline uint32_t settingsCandleSeconds() { return CANDLE_IV_SEC[gSettings.candleIvIdx]; }
 inline int settingsVisibleCount() {

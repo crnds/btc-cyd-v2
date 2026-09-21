@@ -2,7 +2,7 @@
 #include "candles.h"
 #include "sources.h"
 
-Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1};
+Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1};
 
 // 1% is first in order (1%, 5%, 25%, 50%, 75%, 100%, Auto).
 // getAutoBrightnessVal() maps to indices 1-5 as its 5 LDR levels,
@@ -24,6 +24,13 @@ const char* const STYLE_LABEL[STYLE_COUNT] = {"Red/Green", "Black/White", "Line"
 // Blue-light reduction levels (see uiSetNightShift in ui.cpp) — manual-only,
 // no schedule, unlike the red-only night mode.
 const char* const NSHIFT_LABEL[NSHIFT_COUNT] = {"Off", "Mild", "Strong"};
+
+// Backlight duty used while red-only night mode is active (see
+// applyNightBrightness in btc_ticker.ino) — same 0-255 PWM scale as
+// BRI_VAL, so 1% matches BRI_VAL[0] exactly and the rest are that scale's
+// linear percentages.
+const uint8_t NIGHT_BRI_VAL[NIGHT_BRI_COUNT] = {3, 26, 51, 77};
+const char* const NIGHT_BRI_LABEL[NIGHT_BRI_COUNT] = {"1%", "10%", "20%", "30%"};
 
 static const char* const ONOFF_LABEL[2] = {"Off", "On"};
 
@@ -53,6 +60,7 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {&Settings::nightEn,     ONOFF_LABEL,     2,               "s.nit",  1},
   {&Settings::nightForce,  ONOFF_LABEL,     2,               "s.nf",   0},
   {&Settings::nightShift,  NSHIFT_LABEL,    NSHIFT_COUNT,    "s.nsh",  0},
+  {&Settings::nightBriIdx, NIGHT_BRI_LABEL, NIGHT_BRI_COUNT, "s.nbri", 1},
   {&Settings::rangeBar,    ONOFF_LABEL,     2,               "s.rbar", 1},
   {&Settings::cdcZone,     ONOFF_LABEL,     2,               "s.cdcz", 0},
   {&Settings::showPrice,   ONOFF_LABEL,     2,               "s.spri", 1},

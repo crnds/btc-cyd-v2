@@ -6,7 +6,8 @@
 // Binance's klines endpoint specifically (candle backfill is deliberately
 // Binance-only regardless of the live price source — see sources.h). Candle
 // size, chart range, price fetch cadence, price source, chart style,
-// brightness, night mode (red-only UI 23:00-08:00, plus a manual force-on),
+// brightness, night mode (red-only UI 23:00-08:00, plus a manual force-on
+// and its own dimmed backlight level),
 // night shift (blue-light reduction, manual Off/Mild/Strong — distinct from
 // the red-only night mode), and screen orientation are all user-configurable
 // from the Settings page.
@@ -643,7 +644,8 @@ static void applySettingChange(uint32_t mask) {
 // Brightness itself is applied by applyNightBrightness (called every
 // renderIfDue right after this), which also accounts for night-mode dim —
 // setting it here too would flash the user's chosen brightness on screen
-// for one frame even while night mode is forcing 5%.
+// for one frame even while night mode is holding the Night brightness
+// level.
 if (mask & (1u << ROW_FLIP)) {
 gfx.setRotation(gSettings.flip ? 3 : 1);
 }
@@ -672,7 +674,8 @@ if (mask & (1u << ROW_RANGE)) {
 backfillDoneOnce = false;
 backfillNextMs = millis();
 }
-// ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_NIGHT_SHIFT, ROW_RANGEBAR,
+// ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_NIGHT_SHIFT, ROW_NIGHT_BRI,
+// ROW_RANGEBAR,
 // ROW_SHOW_PRICE, ROW_LARGE_PRICE, ROW_SHOW_DATE and ROW_SHOW_CLOCK need no
 // side effect — the
 // next render reads gSettings / applies uiSetNightMode + uiSetNightShift
@@ -850,14 +853,15 @@ static void applyBrightnessDuty(uint8_t duty) {
   gLastBriDuty = duty;
 }
 
-// Dims to 1% brightness while night mode is active, restoring the user's
-// chosen brightness setting the rest of the time. Duty is memoised inside
-// applyBrightnessDuty so a brightness-setting change made *while* night
-// mode is active still takes effect the moment night ends (or the moment
-// the user picks a new fixed level / Auto).
+// Dims to the "Night brightness" level while night mode is active,
+// restoring the user's chosen brightness setting the rest of the time. Duty
+// is memoised inside applyBrightnessDuty so a brightness-setting change made
+// *while* night mode is active still takes effect the moment night ends (or
+// the moment the user picks a new fixed level / Auto) — and a Night
+// brightness change lands on the very next render while night is on.
 static void applyNightBrightness(bool on) {
   if (on) {
-    applyBrightnessDuty(BRI_VAL[0]);  // 1% — see settings.cpp
+    applyBrightnessDuty(NIGHT_BRI_VAL[gSettings.nightBriIdx]);  // see settings.cpp
   } else if (gSettings.briIdx == 6) {
     applyBrightnessDuty(getAutoBrightnessVal());
   } else {

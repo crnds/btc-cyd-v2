@@ -1029,8 +1029,9 @@
     // Settings constants & helpers (mirrors settings.cpp / ui.cpp)
     const SETTINGS_ROW_LABELS = [
       "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
-      "Night schedule", "Force night mode", "Night shift", "Range bar", "CDC Action Zone",
-      "Price", "Large Price", "Date", "Clock", "Price source", "Forget Wi-Fi network", "", ""
+      "Night schedule", "Force night mode", "Night shift", "Night brightness", "Range bar",
+      "CDC Action Zone", "Price", "Large Price", "Date", "Clock", "Price source",
+      "Forget Wi-Fi network", "", ""
     ];
 
     // ROW_FORGET_AP has no picker page (skips straight to the confirm
@@ -1048,6 +1049,7 @@
       "Dim red-only screen from 23:00 to 08:00.",
       "Keep night mode on, ignoring the schedule.",
       "Warmer screen colors (less blue light).",
+      "Backlight level while night mode is active.",
       "Show today's low-to-high position bar.",
       "Color candles by 12/26 EMA trend; locks Candle size to 1d and Time range to 30D while on.",
       "Show the live price and 24h change.",
@@ -1071,15 +1073,21 @@
     // Blue-light reduction levels (mirrors settings.cpp NSHIFT_LABEL) —
     // manual-only, no schedule, unlike the red-only night mode.
     const NSHIFT_LABEL = ["Off", "Mild", "Strong"];
+    // Backlight while red-only night mode is active (mirrors settings.cpp's
+    // NIGHT_BRI_VAL/NIGHT_BRI_LABEL) — PWM duty on the same 0-255 scale as
+    // BRI_VAL, so index 0 is exactly BRI_VAL's 1%.
+    const NIGHT_BRI_LABEL = ["1%", "10%", "20%", "30%"];
+    const NIGHT_BRI_VAL = [3, 26, 51, 77];
     const ONOFF_LABEL = ["Off", "On"];
 
     // Row enum values (settings.h)
     const ROW_BRIGHTNESS = 0, ROW_FLIP = 1, ROW_PRICE_IV = 2, ROW_CANDLE_IV = 3,
           ROW_RANGE = 4, ROW_STYLE = 5, ROW_NIGHT = 6, ROW_NIGHT_FORCE = 7,
-          ROW_NIGHT_SHIFT = 8, ROW_RANGEBAR = 9, ROW_CDC_ZONE = 10,
-          ROW_SHOW_PRICE = 11, ROW_LARGE_PRICE = 12, ROW_SHOW_DATE = 13,
-          ROW_SHOW_CLOCK = 14, ROW_SOURCE = 15, ROW_FORGET_AP = 16,
-          ROW_PREV_CANDLE_IV = 17, ROW_PREV_RANGE = 18, ROW_COUNT = 19;
+          ROW_NIGHT_SHIFT = 8, ROW_NIGHT_BRI = 9, ROW_RANGEBAR = 10,
+          ROW_CDC_ZONE = 11, ROW_SHOW_PRICE = 12, ROW_LARGE_PRICE = 13,
+          ROW_SHOW_DATE = 14, ROW_SHOW_CLOCK = 15, ROW_SOURCE = 16,
+          ROW_FORGET_AP = 17, ROW_PREV_CANDLE_IV = 18, ROW_PREV_RANGE = 19,
+          ROW_COUNT = 20;
 
     // Grouped settings list model (mirrors SET_ITEMS in ui.cpp). Binary rows
     // (2 options) toggle in place; wider rows open the picker. ROW_FORGET_AP
@@ -1098,6 +1106,7 @@
       { row: ROW_NIGHT },
       { row: ROW_NIGHT_FORCE },
       { row: ROW_NIGHT_SHIFT },
+      { row: ROW_NIGHT_BRI },
       { row: ROW_FORGET_AP },
       { header: "BTC TICKER" },
       { row: ROW_SOURCE },
@@ -1163,6 +1172,7 @@
       { field: "nightEn",     labels: ONOFF_LABEL },
       { field: "nightForce",  labels: ONOFF_LABEL },
       { field: "nightShift",  labels: NSHIFT_LABEL },
+      { field: "nightBriIdx", labels: NIGHT_BRI_LABEL },
       { field: "rangeBar",    labels: ONOFF_LABEL },
       { field: "cdcZone",     labels: ONOFF_LABEL },
       { field: "showPrice",   labels: ONOFF_LABEL },
@@ -2397,6 +2407,7 @@
           nightEn: 1,
           nightForce: 0,
           nightShift: 0,
+          nightBriIdx: 1,
           rangeBar: 1,
           cdcZone: 0,
           showPrice: 1,
@@ -2583,6 +2594,7 @@
         // (the firmware's NVS load does the same via per-key defaults)
         if (this.gSettings.rangeBar === undefined) this.gSettings.rangeBar = 1;
         if (this.gSettings.nightShift === undefined) this.gSettings.nightShift = 0;
+        if (this.gSettings.nightBriIdx === undefined) this.gSettings.nightBriIdx = 1;
         if (this.gSettings.cdcZone === undefined) this.gSettings.cdcZone = 0;
         if (this.gSettings.showPrice === undefined) this.gSettings.showPrice = 1;
         if (this.gSettings.largePrice === undefined) this.gSettings.largePrice = 0;
@@ -2614,6 +2626,7 @@
           nightEn: 1,
           nightForce: 0,
           nightShift: 0,
+          nightBriIdx: 1,
           rangeBar: 1,
           cdcZone: 0,
           showPrice: 1,
@@ -2671,7 +2684,8 @@
         localStorage.setItem("btc_cyd_sources", JSON.stringify({ active: gSrcActive, sources: gSrc }));
       }
 
-      // Mirrors firmware applyNightBrightness: night force→1%, Auto→stable
+      // Mirrors firmware applyNightBrightness: night → the "Night brightness"
+      // level (NIGHT_BRI_VAL), Auto→stable
       // mid level (firmware uses LDR + hysteresis; we can't sense ambient here),
       // else fixed BRI_VAL. Only rewrite the canvas filter when the duty changes
       // so the sim doesn't flash the way the old unconditional setBrightness path did.
@@ -2679,14 +2693,25 @@
         // 1% is first in order (index 0), matching settings.cpp's BRI_VAL —
         // indices 1..5 are the LDR levels, and index 6 is the "Auto" special case.
         const briVal = [3, 13, 64, 128, 191, 255, 0];
-        let displayIdx = this.gSettings.briIdx;
+        // Canvas filter per fixed brightness index, and per Night brightness
+        // index — hand-picked so the sim *looks* like the panel does at that
+        // duty (the real backlight is far from linear in perceived light);
+        // NIGHT_BRI_FILTER[0] matches the 1% entry above, since both are
+        // PWM duty 3.
+        const BRI_FILTER = ["8%", "15%", "40%", "65%", "85%", "100%"];
+        const NIGHT_BRI_FILTER = ["8%", "22%", "35%", "45%"];
+
+        let duty, filter;
         if (this.gfx.nightMode) {
-          displayIdx = 0; // Forced to 1% in night mode
-        } else if (displayIdx === 6) {
-          displayIdx = 3; // Simulated auto brightness sits at 50%
+          duty = NIGHT_BRI_VAL[this.gSettings.nightBriIdx];
+          filter = NIGHT_BRI_FILTER[this.gSettings.nightBriIdx];
+        } else {
+          let displayIdx = this.gSettings.briIdx;
+          if (displayIdx === 6) displayIdx = 3;  // Simulated auto brightness sits at 50%
+          duty = briVal[displayIdx];
+          filter = BRI_FILTER[displayIdx];
         }
 
-        const duty = briVal[displayIdx];
         const labelIdx = this.gSettings.briIdx;
         document.getElementById("backlightVal").innerText =
           labelIdx === 6 ? "Auto" : `${labelIdx} (PWM ${briVal[labelIdx]})`;
@@ -2694,20 +2719,7 @@
         if (this._lastBriDuty === duty) return;
         this._lastBriDuty = duty;
 
-        const canvas = document.getElementById("screenCanvas");
-        if (displayIdx === 0) {
-          canvas.style.filter = "brightness(8%)";
-        } else if (displayIdx === 1) {
-          canvas.style.filter = "brightness(15%)";
-        } else if (displayIdx === 2) {
-          canvas.style.filter = "brightness(40%)";
-        } else if (displayIdx === 3) {
-          canvas.style.filter = "brightness(65%)";
-        } else if (displayIdx === 4) {
-          canvas.style.filter = "brightness(85%)";
-        } else {
-          canvas.style.filter = "brightness(100%)";
-        }
+        document.getElementById("screenCanvas").style.filter = `brightness(${filter})`;
       }
 
       settingsSet(row, idx) {

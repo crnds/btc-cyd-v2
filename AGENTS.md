@@ -34,8 +34,9 @@ What it does:
   full-screen ambient clock (split analog+24h digital, or analog/digital
   only — cycle by whole-screen tap). Settings is a touch-driven list that
   configures brightness, 180° flip, price/candle intervals, time range,
-  chart style (Red/Green, Black/White, Line), night mode (red-only UI +
-  5% brightness 23:00-08:00, plus manual force-on), and night shift (warmer
+  chart style (Red/Green, Black/White, Line), night mode (red-only UI at a
+  dimmed backlight 23:00-08:00, plus manual force-on; the dim level is its
+  own "Night brightness" setting — 1/10/20/30%), and night shift (warmer
   colors via blue-channel reduction — manual Off/Mild/Strong, no schedule;
   distinct from the red-only night mode); a "Forget Wi-Fi network"
   row under GLOBAL clears any stored Wi-Fi credentials and puts
