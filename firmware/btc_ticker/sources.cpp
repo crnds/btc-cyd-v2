@@ -16,7 +16,7 @@ struct __attribute__((packed)) SrcBlobHeader {
   uint8_t activeIdx;
 };
 
-// Eight keyless BTC/USDT(-equivalent) exchange APIs — see sources.h's header
+// Seven keyless BTC/USDT(-equivalent) exchange APIs — see sources.h's header
 // comment for why paths are dotted strings, not per-exchange code. Every
 // field/response shape below was confirmed against a live request, not
 // guessed from docs (exchanges reuse field *names* across very different
@@ -33,10 +33,6 @@ struct __attribute__((packed)) SrcBlobHeader {
 //    (prevPrice24h) is used instead, same derivation as Kraken.
 //  - Bitget: data is a 1-element array. Its change24h is also a fraction
 //    (same issue as Bybit) — pOpen ("open") used instead.
-//  - MEXC: flat object, same field *names* as Binance (lastPrice/
-//    highPrice/lowPrice/priceChangePercent) but priceChangePercent is a
-//    FRACTION here, not a percent like Binance's — do not assume the name
-//    implies the format. pOpen ("openPrice") used instead.
 //  - Gate.io: response is a JSON array at the top level (no wrapper
 //    object), hence the leading "0." in every path — jsonPath()/JS
 //    jsonPath() both support indexing the root variant directly. Its
@@ -46,13 +42,11 @@ struct __attribute__((packed)) SrcBlobHeader {
 //    stablecoin one, though the two track within a few bps). percent_change_24
 //    is a ready-made percent (verified against (last/open_24-1)*100), same
 //    shape class as Binance/Gate.io.
-//  - Coinbase Pro (the exchange's public market-data API, rebranded
-//    "Coinbase Exchange" but still commonly called Coinbase Pro): also
-//    BTC/USD. Uses the /stats endpoint rather than /ticker because /ticker
-//    has price/bid/ask but no high/low/open — /stats has open/high/low/last,
-//    covering all four fields from one URL. No ready-made change%, so pOpen
-//    is used, same derivation as Kraken/Bybit/Bitget/MEXC.
-static const SourceCfg DEFAULT_SOURCES[8] = {
+//  - Bitkub: Thai exchange, BTC/USDT. Like Gate.io the response is a bare
+//    top-level array (1 element for ?sym=BTC_USDT), hence the "0." paths.
+//    Prices are strings; percent_change is already a proper percent
+//    (checked against last vs the day's open), so pChange is used directly.
+static const SourceCfg DEFAULT_SOURCES[7] = {
   {"Binance", "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
    "lastPrice", "priceChangePercent", "highPrice", "lowPrice", ""},
   {"Kraken", "https://api.kraken.com/0/public/Ticker?pair=XBTUSDT",
@@ -62,14 +56,12 @@ static const SourceCfg DEFAULT_SOURCES[8] = {
    "result.list.0.prevPrice24h"},
   {"Bitget", "https://api.bitget.com/api/v2/spot/market/tickers?symbol=BTCUSDT",
    "data.0.lastPr", "", "data.0.high24h", "data.0.low24h", "data.0.open"},
-  {"MEXC", "https://api.mexc.com/api/v3/ticker/24hr?symbol=BTCUSDT",
-   "lastPrice", "", "highPrice", "lowPrice", "openPrice"},
   {"Gate.io", "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT",
    "0.last", "0.change_percentage", "0.high_24h", "0.low_24h", ""},
   {"Bitstamp", "https://www.bitstamp.net/api/v2/ticker/btcusd/",
    "last", "percent_change_24", "high", "low", ""},
-  {"Coinbase Pro", "https://api.exchange.coinbase.com/products/BTC-USD/stats",
-   "last", "", "high", "low", "open"},
+  {"Bitkub", "https://api.bitkub.com/api/v3/market/ticker?sym=BTC_USDT",
+   "0.last", "0.percent_change", "0.high_24_hr", "0.low_24_hr", ""},
 };
 
 static void seedDefaults() {
@@ -78,8 +70,8 @@ static void seedDefaults() {
   gSrcActive = 0;
 }
 
-// A firmware upgrade that adds a new built-in source (e.g. Bitstamp/
-// Coinbase Pro added after six shipped) would otherwise never reach a
+// A firmware upgrade that adds a new built-in source (e.g. Bitstamp
+// added after five shipped) would otherwise never reach a
 // device that already has a *valid* blob saved — the loader below only
 // falls back to DEFAULT_SOURCES on an empty/corrupt blob, never merges into
 // a good one. This appends any default not already present, matched by
@@ -88,13 +80,36 @@ static void seedDefaults() {
 // whereas a user renaming a default's title is cosmetic and shouldn't cause
 // a duplicate. Never reorders or replaces existing entries, so a user's own
 // edits and gSrcActive are untouched. Returns true if anything was added.
+const SourceCfg* sourcesDefaultByUrl(const char* url) {
+  for (const SourceCfg& d : DEFAULT_SOURCES) {
+    if (strcmp(d.url, url) == 0) return &d;
+  }
+  return nullptr;
+}
+
+int sourcesDefaultCount() { return sizeof(DEFAULT_SOURCES) / sizeof(DEFAULT_SOURCES[0]); }
+
+const SourceCfg* sourcesDefaultAt(int i) {
+  return (i >= 0 && i < sourcesDefaultCount()) ? &DEFAULT_SOURCES[i] : nullptr;
+}
+
 static bool mergeMissingDefaults() {
   bool changed = false;
   int nDefaults = sizeof(DEFAULT_SOURCES) / sizeof(DEFAULT_SOURCES[0]);
   for (int d = 0; d < nDefaults && gSrcCount < SRC_MAX; d++) {
     bool present = false;
     for (int i = 0; i < gSrcCount; i++) {
-      if (strcmp(gSrc[i].url, DEFAULT_SOURCES[d].url) == 0) { present = true; break; }
+      if (strcmp(gSrc[i].url, DEFAULT_SOURCES[d].url) == 0) {
+        present = true;
+        // Built-in titles are locked (net_config.cpp refuses to save a
+        // changed one) — heal a list saved before the lock existed.
+        if (strcmp(gSrc[i].title, DEFAULT_SOURCES[d].title) != 0) {
+          strncpy(gSrc[i].title, DEFAULT_SOURCES[d].title, SRC_TITLE_LEN - 1);
+          gSrc[i].title[SRC_TITLE_LEN - 1] = '\0';
+          changed = true;
+        }
+        break;
+      }
     }
     if (!present) {
       gSrc[gSrcCount++] = DEFAULT_SOURCES[d];

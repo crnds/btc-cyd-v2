@@ -22,7 +22,7 @@
 // settings.cpp's own scalar keys and wear-leveling free space. The picker
 // scrolls (ui.cpp's pickerRowH()) so this can grow further later without
 // another UI change if it's ever not enough.
-static const int SRC_MAX       = 24;  // generous headroom over the 6 seeded defaults
+static const int SRC_MAX       = 24;  // generous headroom over the 7 seeded defaults
 static const int SRC_TITLE_LEN = 20;
 static const int SRC_URL_LEN   = 160;
 static const int SRC_PATH_LEN  = 48;
@@ -56,7 +56,7 @@ extern int gSrcActive;  // 0..gSrcCount-1
 // Separately, once a valid blob is loaded, any built-in default whose url
 // isn't already in the list is appended (see mergeMissingDefaults() in
 // sources.cpp) — this is what makes a firmware upgrade that adds a new
-// default (e.g. Bitstamp/Coinbase Pro) show up on a device that already has
+// default (e.g. Bitstamp) show up on a device that already has
 // a saved list, without disturbing the user's own entries or active
 // selection; the merged list is saved back immediately.
 // Call once from setup(), right after settingsLoad(prefs).
@@ -77,6 +77,14 @@ const SourceCfg* sourcesActive();
 // NUL-terminated within its own buffer, title/pPrice are non-empty, and url
 // starts with "https://" (keyless HTTPS GET only).
 bool sourcesValidateOne(const SourceCfg& s);
+
+// Built-in (locked) sources: the defaults can be reordered, made active and
+// have their JSON paths edited, but never removed, renamed or re-pointed.
+// A source is built-in iff its url matches a default's url. Lookup returns
+// null for user-added sources. net_config.cpp enforces the lock on save.
+const SourceCfg* sourcesDefaultByUrl(const char* url);
+int sourcesDefaultCount();
+const SourceCfg* sourcesDefaultAt(int i);
 
 // RAM-only: bounds-checks and sets gSrcActive. Does not touch NVS — mirrors
 // settingsSet()'s shape (mutate now, caller persists). settings.cpp's
