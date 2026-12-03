@@ -38,7 +38,9 @@ What it does:
   dimmed backlight 23:00-08:00, plus manual force-on; the dim level is its
   own "Night brightness" setting — 1/10/20/30%), and night shift (warmer
   colors via blue-channel reduction — manual Off/Mild/Strong, no schedule;
-  distinct from the red-only night mode); a "Forget Wi-Fi network"
+  distinct from the red-only night mode); a "System monitor" On/Off
+  (default On) that shows/hides the footer's CPU/RAM/ROM readout (Wi-Fi/feed
+  indicators and the Home button always stay); a "Forget Wi-Fi network"
   row under GLOBAL clears any stored Wi-Fi credentials and puts
   the device into a SoftAP + captive-portal setup mode ("Find Access Mode")
   so a phone can submit a new network without a reflash. Weather shows

@@ -26,6 +26,7 @@ enum SettingRow : uint8_t {
                        // forced it; never in SET_ITEMS, see settingsSet()'s
                        // ROW_CDC_ZONE case
   ROW_PREV_RANGE,      // hidden — remembers rangeIdx the same way
+  ROW_SHOW_SYSMON,     // appended last so existing rows keep their numbers
   ROW_COUNT
 };
 
@@ -50,6 +51,7 @@ struct Settings {
   uint8_t showClock;    // 0 = hide the status-bar clock, 1 = show, default 1
   uint8_t prevCandleIvIdx;  // hidden — candleIvIdx to restore when CDC Action Zone turns off, default 0 (5m)
   uint8_t prevRangeIdx;     // hidden — rangeIdx to restore when CDC Action Zone turns off, default 1 (24h)
+  uint8_t showSysmon;   // 0 = hide the footer CPU/RAM/ROM readout, 1 = show, default 1
 };
 extern Settings gSettings;
 

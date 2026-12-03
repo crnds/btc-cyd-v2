@@ -2,7 +2,7 @@
 #include "candles.h"
 #include "sources.h"
 
-Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1};
+Settings gSettings = {5, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1};
 
 // 1% is first in order (1%, 5%, 25%, 50%, 75%, 100%, Auto).
 // getAutoBrightnessVal() maps to indices 1-5 as its 5 LDR levels,
@@ -71,6 +71,7 @@ static const RowMeta ROW_META[ROW_COUNT] = {
   {nullptr,                nullptr,         0,               nullptr,  0},  // ROW_FORGET_AP
   {&Settings::prevCandleIvIdx, CANDLE_IV_LABEL, CANDLE_IV_COUNT, "s.pciv", 0},  // hidden, never in SET_ITEMS
   {&Settings::prevRangeIdx,    RANGE_LABEL,     RANGE_COUNT,     "s.prng", 1},  // hidden, never in SET_ITEMS
+  {&Settings::showSysmon,      ONOFF_LABEL,     2,               "s.smon", 1},
 };
 
 // ROW_SOURCE's value/options come from sources.cpp's registry (gSrc/

@@ -395,16 +395,15 @@ static void drawGear(lgfx::LovyanGFX* g, int cx, int cy, uint16_t col) {
   g->fillCircle(cx, cy, 2, COL_BG);  // hub hole
 }
 
-// Simple pitched-roof house glyph for the footer Home button — a filled
-// triangle roof over a square body with a door notch, in the same
-// hand-drawn-glyph family as drawGear()/drawWifi(). `r` is the roof's
-// half-width/height budget.
+// 3x3 dot-grid glyph for the footer Home button (the app-grid / launcher
+// icon), in the same hand-drawn-glyph family as drawGear()/drawWifi(). `r`
+// is the glyph's half-extent budget: dots sit on a pitch of r-2 with radius 2,
+// so r=9 spans 18px — inside the 26px-high button.
 static void drawHomeIcon(lgfx::LovyanGFX* g, int cx, int cy, int r, uint16_t col) {
-  g->fillTriangle(cx - r, cy, cx, cy - r, cx + r, cy, col);
-  int bodyW = r * 2 - 2;
-  int bodyH = r;
-  g->fillRect(cx - bodyW / 2, cy, bodyW, bodyH, col);
-  g->fillRect(cx - 1, cy + bodyH - (r / 2 + 1), 3, r / 2 + 1, COL_BG);  // door notch
+  int pitch = r - 2;
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+      g->fillCircle(cx + dx * pitch, cy + dy * pitch, 2, col);
 }
 
 // Wall-calendar glyph for the HOME tile: rounded body, two hanger-ring
@@ -1008,13 +1007,15 @@ void uiDrawFooter(lgfx::LovyanGFX* g, const UiFooterStatus& fs, bool showHome) {
   const int wifiX = EDGE + 3 + 3 + 4 + 9;  // 23 — clear of the pulse
   drawWifi(g, wifiX, statusY, fs.wifiConnected ? COL_GOOD : COL_BAD);
 
-  char stats[32];
-  snprintf(stats, sizeof(stats), "CPU %02u%%  RAM %02u%%  ROM %02u%%",
-           (unsigned)fs.cpuPct, (unsigned)fs.ramPct, (unsigned)fs.romPct);
-  g->setTextSize(1);
-  g->setTextColor(COL_TEXT3);
-  g->setCursor(wifiX + 9 + 6, 222);
-  g->print(stats);
+  if (gSettings.showSysmon) {
+    char stats[32];
+    snprintf(stats, sizeof(stats), "CPU %02u%%  RAM %02u%%  ROM %02u%%",
+             (unsigned)fs.cpuPct, (unsigned)fs.ramPct, (unsigned)fs.romPct);
+    g->setTextSize(1);
+    g->setTextColor(COL_TEXT3);
+    g->setCursor(wifiX + 9 + 6, 222);
+    g->print(stats);
+  }
 
   if (showHome) {
     bool homePressed = pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
@@ -1041,7 +1042,7 @@ void uiRender(lgfx::LovyanGFX* g, const UiState& st) {
 static const char* const SETTINGS_ROW_LABELS[ROW_COUNT] = {
   "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
   "Night schedule", "Force night mode", "Night shift", "Night brightness", "Range bar", "CDC Action Zone", "Price", "Large Price", "Date", "Clock",
-  "Price source", "Forget Wi-Fi network", "", ""
+  "Price source", "Forget Wi-Fi network", "", "", "System monitor"
 };
 
 // One-line explanation shown on each option-picker page. ROW_FORGET_AP has no
@@ -1070,7 +1071,8 @@ static const char* const SETTINGS_ROW_DESC[ROW_COUNT] = {
   "Where live price data comes from.",
   "",
   "",
-  ""
+  "",
+  "Show CPU/RAM/ROM usage in the footer."
 };
 
 // Visual order of the grouped list — independent of the ROW_* enum so the
@@ -1094,6 +1096,7 @@ static const SetItem SET_ITEMS[] = {
   {ROW_NIGHT_FORCE, nullptr},
   {ROW_NIGHT_SHIFT, nullptr},
   {ROW_NIGHT_BRI, nullptr},
+  {ROW_SHOW_SYSMON, nullptr},
   {ROW_FORGET_AP, nullptr},
   {0xFF, "BTC TICKER"},
   {ROW_SOURCE, nullptr},

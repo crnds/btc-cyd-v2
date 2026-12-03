@@ -809,18 +809,15 @@
         <div class="control-group">
           <div class="control-title">Market Feed & Simulator</div>
           <div class="setting-row">
-            <span class="setting-label">Data Provider</span>
-            <select class="select-dropdown" id="dataProviderSelect" aria-label="Data provider">
-              <option value="binance">Binance (BTC/USDT) — live</option>
-              <option value="binance_vision">Binance Vision (BTC/USDT) — live</option>
-              <option value="coinbase">Coinbase (BTC/USD) — live</option>
-              <option value="bitstamp">Bitstamp (BTC/USD) — live</option>
-              <option value="coingecko">CoinGecko (BTC/USD index) — live</option>
+            <span class="setting-label">Price Source</span>
+            <select class="select-dropdown" id="dataProviderSelect" aria-label="Price source">
+              <!-- Rebuilt from the firmware source list (gSrc) by syncProviderSelect() -->
+              <option value="src:0">Binance — live</option>
               <option value="mock">Local Trend Generator</option>
             </select>
           </div>
           <div class="setting-desc" style="margin-top:0.35rem;">
-            All live providers use keyless public REST APIs (browser CORS). Switching provider re-backfills the chart.
+            Same list as the firmware (Settings &rsaquo; Price source) — picking one here changes the device's active source. Candle history always comes from Binance, like the device.
           </div>
 
           <div id="mockControls" style="display:none; margin-top:1rem; border-top: 1px solid var(--border-soft); padding-top:0.75rem;">
@@ -1031,7 +1028,7 @@
       "Brightness", "Flip screen", "Price fetch", "Candle size", "Time range", "Chart style",
       "Night schedule", "Force night mode", "Night shift", "Night brightness", "Range bar",
       "CDC Action Zone", "Price", "Large Price", "Date", "Clock", "Price source",
-      "Forget Wi-Fi network", "", ""
+      "Forget Wi-Fi network", "", "", "System monitor"
     ];
 
     // ROW_FORGET_AP has no picker page (skips straight to the confirm
@@ -1059,7 +1056,8 @@
       "Where live price data comes from.",
       "",
       "",
-      ""
+      "",
+      "Show CPU/RAM/ROM usage in the footer."
     ];
 
     const BRI_LABEL = ["1%", "5%", "25%", "50%", "75%", "100%", "Auto"];
@@ -1086,8 +1084,8 @@
           ROW_NIGHT_SHIFT = 8, ROW_NIGHT_BRI = 9, ROW_RANGEBAR = 10,
           ROW_CDC_ZONE = 11, ROW_SHOW_PRICE = 12, ROW_LARGE_PRICE = 13,
           ROW_SHOW_DATE = 14, ROW_SHOW_CLOCK = 15, ROW_SOURCE = 16,
-          ROW_FORGET_AP = 17, ROW_PREV_CANDLE_IV = 18, ROW_PREV_RANGE = 19,
-          ROW_COUNT = 20;
+          ROW_FORGET_AP = 17, ROW_PREV_CANDLE_IV = 18, ROW_PREV_RANGE = 19, ROW_SHOW_SYSMON = 20,
+          ROW_COUNT = 21;
 
     // Grouped settings list model (mirrors SET_ITEMS in ui.cpp). Binary rows
     // (2 options) toggle in place; wider rows open the picker. ROW_FORGET_AP
@@ -1107,6 +1105,7 @@
       { row: ROW_NIGHT_FORCE },
       { row: ROW_NIGHT_SHIFT },
       { row: ROW_NIGHT_BRI },
+      { row: ROW_SHOW_SYSMON },
       { row: ROW_FORGET_AP },
       { header: "BTC TICKER" },
       { row: ROW_SOURCE },
@@ -1183,6 +1182,7 @@
       { field: null,          labels: null },  // ROW_FORGET_AP
       { field: "prevCandleIvIdx", labels: CANDLE_IV_LABEL },  // hidden, never in SET_ITEMS
       { field: "prevRangeIdx",    labels: RANGE_LABEL },      // hidden, never in SET_ITEMS
+      { field: "showSysmon",      labels: ONOFF_LABEL },
     ];
 
     // True while `row` (Candle size or Time range) is forced to CDC Action
@@ -1773,15 +1773,13 @@
         this.fillCircle(cx, cy, 2, COL_BG);
       }
 
-      // Mirrors drawHomeIcon() in ui.cpp: pitched-roof house glyph for the
-      // footer Home button, in the same hand-drawn-glyph family as
-      // drawGear()/drawWifi(). `r` is the roof's half-width/height budget.
+      // Mirrors drawHomeIcon() in ui.cpp: 3x3 dot-grid glyph for the footer
+      // Home button. Dots sit on a pitch of r-2 with radius 2 (r=9 -> 18px).
       drawHomeIcon(cx, cy, r, col) {
-        this.fillTriangle(cx - r, cy, cx, cy - r, cx + r, cy, col);
-        const bodyW = r * 2 - 2;
-        const bodyH = r;
-        this.fillRect(cx - Math.floor(bodyW / 2), cy, bodyW, bodyH, col);
-        this.fillRect(cx - 1, cy + bodyH - (Math.floor(r / 2) + 1), 3, Math.floor(r / 2) + 1, COL_BG);
+        const pitch = r - 2;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++)
+            this.fillCircle(cx + dx * pitch, cy + dy * pitch, 2, col);
       }
 
       // Mirrors drawCalendarIcon() in ui.cpp: wall-calendar glyph (rounded
@@ -1996,11 +1994,13 @@
     }
 
     // ── KEYLESS LIVE DATA PROVIDERS ──────────────────────────
-    // Browser-side only (needs CORS). Each adapter returns a common shape:
+    // Browser-side only (needs CORS). Mirrors the firmware's split:
+    //   price  → the active source in Settings > Price source (gSrc/gSrcActive,
+    //            see fetchActiveSourceTicker()), any keyless exchange
+    //   klines → always Binance (net_klines.cpp is deliberately Binance-only)
+    // Common shapes:
     //   ticker → { last, changePct, dayHigh, dayLow }
     //   klines → [{ openEpoch, o, h, l, c }, ...] oldest → newest
-    // Firmware still talks to Binance; these are for simulator parity /
-    // offline-region testing / multi-venue comparison.
 
     async function httpJson(url, label) {
       let res;
@@ -2082,268 +2082,33 @@
     }
 
     const DATA_PROVIDERS = {
+      // Candle history only — like the firmware (net_klines.cpp), klines are
+      // always Binance regardless of the active price source.
       binance: makeBinanceStyleProvider(
         "binance", "Binance", "https://api.binance.com"
       ),
-      binance_vision: makeBinanceStyleProvider(
-        "binance_vision", "Binance Vision", "https://data-api.binance.vision"
-      ),
-
-      // Coinbase BTC-USD. *.coinbase.com is frequently unreachable from
-      // browsers ("Failed to fetch" — adblock/geo/Cloudflare), so we cascade:
-      //   1) Coinbase Exchange public REST (direct, then CORS proxy)
-      //   2) Coinbase retail v2 (direct, then CORS proxy)
-      //   3) CoinGecko "gdax" (= Coinbase Exchange) venue ticker + OHLC
-      //      — always CORS-friendly; last price is the Coinbase venue print.
-      coinbase: {
-        id: "coinbase", name: "Coinbase", kind: "live", quote: "USD",
-        _intervalSec(intervalLabel) {
-          return ({ "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400 })[intervalLabel] || 300;
-        },
-        _exchangeGranularity(intervalLabel) {
-          return ({ "5m": 300, "15m": 900, "30m": 900, "1h": 3600, "4h": 3600 })[intervalLabel] || 300;
-        },
-        _historicPeriod(intervalLabel, limit) {
-          const need = this._intervalSec(intervalLabel) * limit;
-          if (need <= 86400) return "day";
-          if (need <= 7 * 86400) return "week";
-          if (need <= 30 * 86400) return "month";
-          return "year";
-        },
-        _pricesToKlines(prices, intervalSec, limit) {
-          const buckets = new Map();
-          for (const row of prices) {
-            const t = parseInt(row.time, 10);
-            const p = parseFloat(row.price);
-            if (!Number.isFinite(t) || !Number.isFinite(p)) continue;
-            const openEpoch = Math.floor(t / intervalSec) * intervalSec;
-            const cur = buckets.get(openEpoch);
-            if (!cur) {
-              buckets.set(openEpoch, { openEpoch, o: p, h: p, l: p, c: p });
-            } else {
-              if (p > cur.h) cur.h = p;
-              if (p < cur.l) cur.l = p;
-              cur.c = p;
-            }
-          }
-          return Array.from(buckets.values())
-            .sort((a, b) => a.openEpoch - b.openEpoch)
-            .slice(-limit);
-        },
-        async _tickerFromCoinGecko() {
-          // gdax is CoinGecko's id for Coinbase Exchange.
-          const [ex, markets] = await Promise.all([
-            httpJson(
-              "https://api.coingecko.com/api/v3/exchanges/gdax/tickers?coin_ids=bitcoin",
-              "Coinbase via CoinGecko"
-            ),
-            httpJson(
-              "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin",
-              "CoinGecko markets"
-            )
-          ]);
-          const list = (ex && ex.tickers) || [];
-          const t =
-            list.find(x => x.base === "BTC" && (x.target === "USD" || x.target === "USDT")) ||
-            list[0];
-          if (!t || !Number.isFinite(parseFloat(t.last))) {
-            throw new Error("CoinGecko gdax ticker missing BTC");
-          }
-          const last = parseFloat(t.last);
-          const m = Array.isArray(markets) ? markets[0] : null;
-          return {
-            last,
-            changePct: m ? parseFloat(m.price_change_percentage_24h) : 0,
-            dayHigh: m && Number.isFinite(parseFloat(m.high_24h)) ? parseFloat(m.high_24h) : last,
-            dayLow: m && Number.isFinite(parseFloat(m.low_24h)) ? parseFloat(m.low_24h) : last
-          };
-        },
-        async _klinesFromCoinGecko(intervalLabel, limit) {
-          const sec = this._intervalSec(intervalLabel);
-          const needSec = limit * sec;
-          let days = 1;
-          if (needSec > 2 * 86400) days = 7;
-          if (needSec > 7 * 86400) days = 14;
-          if (needSec > 14 * 86400) days = 30;
-          const d = await httpJson(
-            `https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?vs_currency=usd&days=${days}`,
-            "Coinbase chart via CoinGecko"
-          );
-          const klines = d.map(item => ({
-            openEpoch: Math.floor(item[0] / 1000),
-            o: parseFloat(item[1]),
-            h: parseFloat(item[2]),
-            l: parseFloat(item[3]),
-            c: parseFloat(item[4])
-          }));
-          return sortKlinesAsc(klines).slice(-limit);
-        },
-        async fetchTicker() {
-          // 1) Native Coinbase Exchange 24h stats
-          try {
-            const stats = await httpJsonResilient(
-              "https://api.exchange.coinbase.com/products/BTC-USD/stats",
-              "Coinbase stats"
-            );
-            const last = parseFloat(stats.last);
-            const open = parseFloat(stats.open);
-            if (Number.isFinite(last) && Number.isFinite(open)) {
-              return {
-                last,
-                changePct: open > 0 ? ((last - open) / open) * 100 : 0,
-                dayHigh: Number.isFinite(parseFloat(stats.high)) ? parseFloat(stats.high) : last,
-                dayLow: Number.isFinite(parseFloat(stats.low)) ? parseFloat(stats.low) : last
-              };
-            }
-          } catch (_) { /* try next */ }
-
-          // 2) Retail v2 spot + day series
-          try {
-            const [spot, day] = await Promise.all([
-              httpJsonResilient("https://api.coinbase.com/v2/prices/BTC-USD/spot", "Coinbase spot"),
-              httpJsonResilient(
-                "https://api.coinbase.com/v2/prices/BTC-USD/historic?period=day",
-                "Coinbase day"
-              )
-            ]);
-            const last = parseFloat(spot && spot.data && spot.data.amount);
-            const rows = (day && day.data && day.data.prices) ? day.data.prices : [];
-            if (Number.isFinite(last) && rows.length >= 2) {
-              const vals = rows.map(r => parseFloat(r.price)).filter(Number.isFinite);
-              const open = parseFloat(rows[rows.length - 1].price);
-              return {
-                last,
-                changePct: open > 0 ? ((last - open) / open) * 100 : 0,
-                dayHigh: Math.max(...vals),
-                dayLow: Math.min(...vals)
-              };
-            }
-          } catch (_) { /* try next */ }
-
-          // 3) Always-CORS fallback: CoinGecko's Coinbase Exchange venue
-          return this._tickerFromCoinGecko();
-        },
-        async fetchKlines(intervalLabel, limit) {
-          const gran = this._exchangeGranularity(intervalLabel);
-
-          // 1) Native exchange candles [time, low, high, open, close, vol]
-          try {
-            const d = await httpJsonResilient(
-              `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=${gran}`,
-              "Coinbase candles"
-            );
-            if (Array.isArray(d) && d.length >= 2) {
-              const klines = d.map(item => ({
-                openEpoch: item[0],
-                o: parseFloat(item[3]),
-                h: parseFloat(item[2]),
-                l: parseFloat(item[1]),
-                c: parseFloat(item[4])
-              }));
-              return sortKlinesAsc(klines).slice(-limit);
-            }
-          } catch (_) { /* try next */ }
-
-          // 2) Retail historic → OHLC buckets
-          try {
-            const intervalSec = this._intervalSec(intervalLabel);
-            const period = this._historicPeriod(intervalLabel, limit);
-            const d = await httpJsonResilient(
-              `https://api.coinbase.com/v2/prices/BTC-USD/historic?period=${period}`,
-              "Coinbase historic"
-            );
-            const rows = (d && d.data && d.data.prices) ? d.data.prices : [];
-            const klines = this._pricesToKlines(rows, intervalSec, limit);
-            if (klines.length >= 2) return klines;
-          } catch (_) { /* try next */ }
-
-          // 3) CoinGecko OHLC fallback
-          const klines = await this._klinesFromCoinGecko(intervalLabel, limit);
-          if (klines.length < 2) {
-            throw new Error("Coinbase klines failed on all sources");
-          }
-          return klines;
-        }
-      },
-
-      // Bitstamp public REST (no key). BTC/USD. Full step set includes 4h.
-      bitstamp: {
-        id: "bitstamp", name: "Bitstamp", kind: "live", quote: "USD",
-        _step(intervalLabel) {
-          const map = { "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400 };
-          return map[intervalLabel] || 300;
-        },
-        async fetchTicker() {
-          const d = await httpJson("https://www.bitstamp.net/api/v2/ticker/btcusd/", "Bitstamp");
-          return {
-            last: parseFloat(d.last),
-            changePct: parseFloat(d.percent_change_24),
-            dayHigh: parseFloat(d.high),
-            dayLow: parseFloat(d.low)
-          };
-        },
-        async fetchKlines(intervalLabel, limit) {
-          const step = this._step(intervalLabel);
-          const d = await httpJson(
-            `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=${step}&limit=${Math.min(limit, 1000)}`,
-            "Bitstamp OHLC"
-          );
-          const rows = (d && d.data && d.data.ohlc) ? d.data.ohlc : [];
-          return rows.map(r => ({
-            openEpoch: parseInt(r.timestamp, 10),
-            o: parseFloat(r.open),
-            h: parseFloat(r.high),
-            l: parseFloat(r.low),
-            c: parseFloat(r.close)
-          }));
-        }
-      },
-
-      // CoinGecko free public API (no key, rate-limited). Index price, not a
-      // single venue. OHLC granularity is auto (≈30m for 1–2 days) so candle
-      // size settings are best-effort — still useful for multi-source compare.
-      coingecko: {
-        id: "coingecko", name: "CoinGecko", kind: "live", quote: "USD",
-        async fetchTicker() {
-          const d = await httpJson(
-            "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin",
-            "CoinGecko"
-          );
-          if (!Array.isArray(d) || !d[0]) throw new Error("CoinGecko empty markets payload");
-          const m = d[0];
-          return {
-            last: parseFloat(m.current_price),
-            changePct: parseFloat(m.price_change_percentage_24h),
-            dayHigh: parseFloat(m.high_24h),
-            dayLow: parseFloat(m.low_24h)
-          };
-        },
-        async fetchKlines(intervalLabel, limit) {
-          const sec = ({ "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400 })[intervalLabel] || 300;
-          // days arg: 1 → ~30m bars, 7/14 → ~4h bars. Pick the smallest window
-          // that can cover limit * interval (capped so we stay on free tier).
-          const needSec = limit * sec;
-          let days = 1;
-          if (needSec > 2 * 86400) days = 7;
-          if (needSec > 7 * 86400) days = 14;
-          if (needSec > 14 * 86400) days = 30;
-          const d = await httpJson(
-            `https://api.coingecko.com/api/v3/coins/bitcoin/ohlc?vs_currency=usd&days=${days}`,
-            "CoinGecko OHLC"
-          );
-          const klines = d.map(item => ({
-            openEpoch: Math.floor(item[0] / 1000),
-            o: parseFloat(item[1]),
-            h: parseFloat(item[2]),
-            l: parseFloat(item[3]),
-            c: parseFloat(item[4])
-          }));
-          return sortKlinesAsc(klines).slice(-limit);
-        }
-      },
-
       mock: { id: "mock", name: "Local Trend Generator", kind: "mock", quote: "USD" }
     };
+
+    // Rebuilds the Controls "Price Source" dropdown from the firmware source
+    // list (gSrc) + the simulator-only Local Trend Generator, selecting the
+    // active source unless the generator is currently chosen.
+    function syncProviderSelect(sel) {
+      if (!sel) return;
+      const wasMock = sel.value === "mock";
+      sel.innerHTML = "";
+      gSrc.forEach((src, i) => {
+        const o = document.createElement("option");
+        o.value = "src:" + i;
+        o.textContent = src.title + " — live";
+        sel.appendChild(o);
+      });
+      const m = document.createElement("option");
+      m.value = "mock";
+      m.textContent = "Local Trend Generator";
+      sel.appendChild(m);
+      sel.value = wasMock ? "mock" : "src:" + gSrcActive;
+    }
 
     // ── SIMULATOR STATE ENGINE ──
     class ESP32Simulator {
@@ -2413,7 +2178,8 @@
           showDate: 1,
           showClock: 1,
           prevCandleIvIdx: 0,
-          prevRangeIdx: 1
+          prevRangeIdx: 1,
+          showSysmon: 1
         };
 
         // Database / RAM Ring Buffer
@@ -2600,6 +2366,7 @@
         if (this.gSettings.showClock === undefined) this.gSettings.showClock = 1;
         if (this.gSettings.prevCandleIvIdx === undefined) this.gSettings.prevCandleIvIdx = 0;
         if (this.gSettings.prevRangeIdx === undefined) this.gSettings.prevRangeIdx = 1;
+        if (this.gSettings.showSysmon === undefined) this.gSettings.showSysmon = 1;
         CANDLE_SECONDS = CANDLE_IV_SEC[this.gSettings.candleIvIdx];
         // Apply all settings on load EXCEPT the candle-DB wipe: that branch
         // of applySettingChange is for a live user-driven interval change
@@ -2632,7 +2399,8 @@
           showDate: 1,
           showClock: 1,
           prevCandleIvIdx: 0,
-          prevRangeIdx: 1
+          prevRangeIdx: 1,
+          showSysmon: 1
         };
       }
 
@@ -2816,6 +2584,7 @@
           this.backfillNextMs = this.getSimMillis();
         }
         if (mask & (1 << ROW_SOURCE)) {
+          syncProviderSelect(this.dataProviderSelect);
           // New source, possibly a different host — re-poll right away
           // rather than waiting out whatever's left of the current
           // interval (mirrors fetchPriceRelease() + jobs[0].next in
@@ -3430,12 +3199,10 @@
         this.updateInspectorUI();
       }
 
-      // Active provider id from the Controls dropdown (falls back to binance).
+      // "mock" when the Local Trend Generator is selected, otherwise "binance":
+      // the klines provider (live price comes from gSrc, see fetchPrice()).
       getDataProviderId() {
-        let id = this.dataProviderSelect ? this.dataProviderSelect.value : "binance";
-        // Migrate the old single "live" option if a stale HTML cache is open.
-        if (id === "live") id = "binance";
-        return id;
+        return this.dataProviderSelect && this.dataProviderSelect.value === "mock" ? "mock" : "binance";
       }
 
       getDataProvider() {
@@ -3474,21 +3241,15 @@
         this.apiHits++;
         document.getElementById("apiHitsVal").innerText = this.apiHits;
 
-        if (this.apiSwitch.checked) {
+        if (this.apiSwitch.checked && this.getDataProviderId() !== "mock") {
           // Settings > Price source (gSrc/gSrcActive) is authoritative by
           // default, mirroring the firmware's sourcesActive() — this is
           // what makes picking Kraken in the Settings picker actually
-          // switch the live values. The Controls sidebar's "Data provider"
-          // dropdown is a separate simulator-only debug convenience (multi-
-          // venue comparison / offline-region testing, see DATA_PROVIDERS'
-          // header comment); explicitly moving it off its default "binance"
-          // position still overrides, so that existing workflow keeps working.
-          const providerId = this.getDataProviderId();
-          const useSource = providerId === "binance";
-          const name = useSource ? gSrc[gSrcActive].title : this.getDataProvider().name;
-          const fetchTicker = useSource
-            ? () => this.fetchActiveSourceTicker()
-            : () => this.getDataProvider().fetchTicker();
+          // switch the live values. The Controls sidebar's "Price Source"
+          // dropdown is the same list and drives the same gSrcActive; its
+          // only other option is the simulator-only Local Trend Generator.
+          const name = gSrc[gSrcActive].title;
+          const fetchTicker = () => this.fetchActiveSourceTicker();
 
           fetchTicker()
             .then(t => {
@@ -4082,11 +3843,13 @@
         if (dotOn) g.fillCircle(pulseX, statusY, 3, feedCol);
         g.drawWifi(wifiX, statusY, this.wifiConnected ? COL_GOOD : COL_BAD);
 
-        const pad2 = (n) => String(n).padStart(2, '0');
-        g.setTextSize(1);
-        g.setTextColor(COL_TEXT3);
-        g.setCursor(wifiX + 9 + 6, 222);
-        g.print(`CPU ${pad2(this.cpuPct)}%  RAM ${pad2(this.ramPct)}%  ROM ${pad2(this.romPct)}%`);
+        if (this.gSettings.showSysmon) {
+          const pad2 = (n) => String(n).padStart(2, '0');
+          g.setTextSize(1);
+          g.setTextColor(COL_TEXT3);
+          g.setCursor(wifiX + 9 + 6, 222);
+          g.print(`CPU ${pad2(this.cpuPct)}%  RAM ${pad2(this.ramPct)}%  ROM ${pad2(this.romPct)}%`);
+        }
 
         if (showHome) {
           const homePressed = this.pressedIn(UI_FOOTER_HOME_X0, UI_FOOTER_HOME_Y0,
@@ -5124,33 +4887,45 @@
         });
       });
 
-      // Price Provider Selection Toggle — live providers re-backfill on switch
-      // so the chart reflects the new venue instead of a mixed ring.
+      // Price Source dropdown — mirrors Settings > Price source (same gSrc list);
+      // only leaving the Local Trend Generator re-backfills the chart.
       const dataSelect = document.getElementById("dataProviderSelect");
       const mockDiv = document.getElementById("mockControls");
       const refreshProviderUI = () => {
-        const id = dataSelect.value === "live" ? "binance" : dataSelect.value;
-        if (dataSelect.value === "live") dataSelect.value = "binance";
-        mockDiv.style.display = id === "mock" ? "block" : "none";
+        mockDiv.style.display = dataSelect.value === "mock" ? "block" : "none";
       };
+      syncProviderSelect(dataSelect);
       refreshProviderUI();
+      let prevProviderVal = dataSelect.value;
       dataSelect.addEventListener("change", () => {
         refreshProviderUI();
-        const provider = DATA_PROVIDERS[dataSelect.value] || DATA_PROVIDERS.binance;
-        sim.log("INFO", "NET", `Switched pricing data provider to: ${provider.name}`);
-        // Wipe in-RAM ring + force a fresh klines pull for the new source.
-        if (provider.kind === "live") {
-          sim.candleRing = new Array(CANDLE_COUNT).fill(null).map(() => ({ openEpoch: 0, o: 0, h: 0, l: 0, c: 0 }));
-          sim.formingCandle = { openEpoch: 0, o: 0, h: 0, l: 0, c: 0 };
-          sim.backfillDoneOnce = false;
-          sim.backfillBackoff = 1000;
-          sim.backfillNextMs = 0;
-          sim.lastPrice = NaN;
-          sim.changePct = NaN;
-          sim.dayHigh = NaN;
-          sim.dayLow = NaN;
-          sim.priceOkMs = 0;
+        const v = dataSelect.value;
+        if (v === "mock") {
+          sim.log("INFO", "NET", "Switched pricing data provider to: Local Trend Generator");
+        } else {
+          // Same effect as Settings > Price source on the device: swap the
+          // active source and re-poll right away. No ring wipe — candles stay
+          // Binance-only, so the history is still valid (as on the firmware).
+          const idx = parseInt(v.slice(4), 10);
+          gSrcActive = idx;
+          sim.saveSources();
+          sim.applySettingChange(1 << ROW_SOURCE);
+          sim.log("INFO", "NET", `Price source changed -> ${gSrc[idx].title}`);
+          if (prevProviderVal === "mock") {
+            // Coming back from synthetic data: drop it and re-backfill real candles.
+            sim.candleRing = new Array(CANDLE_COUNT).fill(null).map(() => ({ openEpoch: 0, o: 0, h: 0, l: 0, c: 0 }));
+            sim.formingCandle = { openEpoch: 0, o: 0, h: 0, l: 0, c: 0 };
+            sim.backfillDoneOnce = false;
+            sim.backfillBackoff = 1000;
+            sim.backfillNextMs = 0;
+            sim.lastPrice = NaN;
+            sim.changePct = NaN;
+            sim.dayHigh = NaN;
+            sim.dayLow = NaN;
+            sim.priceOkMs = 0;
+          }
         }
+        prevProviderVal = v;
       });
 
       // Simulation Speed slider

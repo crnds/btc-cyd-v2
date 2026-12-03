@@ -676,7 +676,8 @@ backfillNextMs = millis();
 }
 // ROW_STYLE, ROW_NIGHT, ROW_NIGHT_FORCE, ROW_NIGHT_SHIFT, ROW_NIGHT_BRI,
 // ROW_RANGEBAR,
-// ROW_SHOW_PRICE, ROW_LARGE_PRICE, ROW_SHOW_DATE and ROW_SHOW_CLOCK need no
+// ROW_SHOW_PRICE, ROW_LARGE_PRICE, ROW_SHOW_DATE, ROW_SHOW_CLOCK and
+// ROW_SHOW_SYSMON need no
 // side effect — the
 // next render reads gSettings / applies uiSetNightMode + uiSetNightShift
 // directly (and reflows chart height when price / range bar / status bar are

@@ -152,7 +152,7 @@ button once the footer existed to hold it.)
 
 Square tile card (`drawButtonChrome` + centered icon + caption) — the
 pattern for any future app tile; the footer Home button itself
-(`drawButtonChrome` + a small house glyph, `drawHomeIcon()`) — the same
+(`drawButtonChrome` + a 3x3 dot-grid glyph, `drawHomeIcon()`) — the same
 button chrome and hit-testing pattern reused everywhere the shared footer
 appears.
 
